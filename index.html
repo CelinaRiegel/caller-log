@@ -31,7 +31,7 @@
   main { padding: 16px; }
   .banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; background: var(--warn); border: 1px solid var(--warn-line); }
   .table-wrap { overflow-x: auto; }
-  table { width: 100%; min-width: 1050px; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+  table { width: 100%; min-width: 1400px; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
   th, td { border-bottom: 1px solid var(--line); padding: 4px; vertical-align: top; text-align: left; }
   th { background: #eef1f5; font-weight: 600; padding: 8px 6px; }
   td input, td select, td textarea { width: 100%; font: inherit; padding: 5px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; }
@@ -44,6 +44,12 @@
   /* same number more than once on the same day – wins over green */
   .dupe { background: #ffd9a8 !important; border-color: #f47b0f !important; color: #7a3a00; font-weight: 600; }
   tr.unsaved td:first-child input { border-color: #d62828; }
+  .col-mailbody { width: 340px; }
+  td.mb textarea { min-height: 60px; font-size: 13px; }
+  .mb-actions { display: flex; gap: 4px; padding: 2px 6px 4px; }
+  .mb-actions button { padding: 3px 8px; font-size: 12px; }
+  .mb-actions button.gen { border-color: #8b5cf6; color: #5b21b6; }
+  .mb-actions button.gen:disabled { border-color: var(--line); color: var(--muted); }
   .col-number { width: 170px; } .col-status { width: 130px; } .col-del { width: 36px; }
   .del { border: none; background: none; color: var(--muted); font-size: 16px; padding: 4px 8px; }
   .del:hover { color: #c0392b; }
@@ -146,7 +152,7 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
   <table>
     <thead>
       <tr>
-        <th class="col-date">Date</th><th class="col-number">Caller Number</th><th>Info</th><th>Mail To</th>
+        <th class="col-date">Date</th><th class="col-number">Caller Number</th><th>Info</th><th class="col-mailbody">Mail Body</th><th>Mail To</th>
         <th class="col-status">Status</th><th>Notes</th><th class="col-del"></th>
       </tr>
     </thead>
@@ -178,7 +184,9 @@ const STATUS_NOTES = {
   admin: "JLL Non-revenue / Admin Inquiry",
 };
 const isStatusNote = t => Object.values(STATUS_NOTES).includes(t);
-const FIELDS = ["date", "caller", "info", "mail_to", "status", "notes"];
+const FIELDS = ["date", "caller", "info", "mail_body", "mail_to", "status", "notes"];
+// statuses the AI can write a mail body for (templates live in supabase/functions/mail-body)
+const AI_STATUSES = ["resi"];
 const DRAFTS_KEY = "callerlog.drafts.v2";
 
 // ---------- state ----------
@@ -284,6 +292,15 @@ function supabaseDb(client) {
         .subscribe(s => onStatus(s));
     },
     async signOut() { await client.auth.signOut(); },
+    async generateMailBody(payload) {
+      const { data, error } = await client.functions.invoke("mail-body", { body: payload });
+      if (error) {
+        let msg = error.message;
+        try { const b = await error.context.json(); if (b && b.error) msg = b.error; } catch {}
+        throw new Error(msg);
+      }
+      return data.mail_body;
+    },
   };
 }
 
@@ -331,7 +348,7 @@ function markUnsaved(id, on) { const tr = document.querySelector(`#rows tr[data-
 
 // ---------- table ----------
 function newDraft(date = viewDate) {
-  return { id: uuid(), date, caller: "", info: "", mail_to: "", status: "", notes: "", created_at: new Date().toISOString(), draft: true };
+  return { id: uuid(), date, caller: "", info: "", mail_body: "", mail_to: "", status: "", notes: "", created_at: new Date().toISOString(), draft: true };
 }
 function visibleRows() {
   return [...calls.values(), ...drafts].filter(r => r.date === viewDate)
@@ -361,7 +378,7 @@ function render({ ensureEmptyRow = false } = {}) {
     if (tr === activeTr) { cursor = tr.nextSibling; continue; }
     tbody.insertBefore(tr, cursor);
   }
-  if (!tbody.children.length) tbody.innerHTML = `<tr><td colspan="7" class="empty">No calls on this day yet – click “+ New row”.</td></tr>`;
+  if (!tbody.children.length) tbody.innerHTML = `<tr><td colspan="8" class="empty">No calls on this day yet – click “+ New row”.</td></tr>`;
   refreshMarks();
   drawChart();
   $("#pastBanner").hidden = viewDate === today();
@@ -379,6 +396,8 @@ function rowEl(r) {
     <td><input class="date" type="date" title="Change the date, e.g. to move this call to tomorrow"></td>
     <td><input class="caller" type="tel" placeholder="+44 …"></td>
     <td><textarea class="info" rows="1"></textarea></td>
+    <td class="mb"><textarea class="mail_body" rows="2"></textarea>
+      <div class="mb-actions"><button class="gen" type="button">✨ Generate</button><button class="copy" type="button">Copy</button></div></td>
     <td><input class="mail_to" type="text"></td>
     <td class="st"><select class="status">${statusOptions(r.status)}</select></td>
     <td><textarea class="notes" rows="1"></textarea></td>
@@ -403,6 +422,7 @@ function rowEl(r) {
       }
     }
     if (e.target.tagName === "TEXTAREA") autosize(e.target);
+    updateMailButtons(tr, r);
     if (f === "caller" || f === "date") { rebuildIndex(); refreshMarks(); }
     if (f === "date") tr.querySelector(".date").classList.toggle("future", r.date > today());
 
@@ -421,13 +441,19 @@ function rowEl(r) {
     }
   });
   tr.querySelector(".del").onclick = () => deleteRow(r);
+  tr.querySelector(".gen").onclick = () => generateMailBody(tr, r);
+  tr.querySelector(".copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(r.mail_body); toast("Mail body copied."); }
+    catch { tr.querySelector(".mail_body").select(); toast("Press ⌘C to copy."); }
+  };
   return tr;
 }
 // put the row's values into its inputs (skipping the one being typed in)
 function syncRow(tr, r, skip) {
   const set = (sel, v) => { const el = tr.querySelector(sel); if (el !== skip && el.value !== v) el.value = v; };
   set(".date", r.date || "");
-  set(".caller", r.caller); set(".info", r.info); set(".mail_to", r.mail_to);
+  set(".caller", r.caller); set(".info", r.info); set(".mail_body", r.mail_body || ""); set(".mail_to", r.mail_to);
+  updateMailButtons(tr, r);
   const sel = tr.querySelector(".status");
   if (sel !== skip) { if (![...sel.options].some(o => o.value === r.status)) sel.innerHTML = statusOptions(r.status); sel.value = r.status; }
   tr.dataset.status = r.status;
@@ -440,6 +466,37 @@ function updateNotes(tr, r, skip) {
   tr._history = historyText(r);
   const notes = tr.querySelector(".notes");
   if (notes !== skip) { const v = r.notes || tr._history; if (notes.value !== v) { notes.value = v; autosize(notes); } }
+}
+// ---------- AI mail body ----------
+function updateMailButtons(tr, r) {
+  const gen = tr.querySelector(".gen"), copy = tr.querySelector(".copy");
+  const supported = AI_STATUSES.includes(r.status);
+  gen.hidden = !supported;
+  if (!gen.dataset.busy) {
+    gen.disabled = !r.info.trim();
+    gen.title = r.info.trim() ? "Write the e-mail from Info with AI" : "Write the call notes in Info first";
+    gen.textContent = r.mail_body ? "✨ Regenerate" : "✨ Generate";
+  }
+  copy.hidden = !r.mail_body;
+}
+async function generateMailBody(tr, r) {
+  if (!db.generateMailBody) { toast("AI is not available.", { error: true }); return; }
+  const gen = tr.querySelector(".gen");
+  gen.dataset.busy = "1"; gen.disabled = true; gen.textContent = "Writing…";
+  const before = r.mail_body;
+  try {
+    const text = await db.generateMailBody({ status: r.status, info: r.info, caller: r.caller });
+    r.mail_body = text;
+    if (r.draft) { delete r.draft; publishDraft(r); } else queueSave(r, ["mail_body"]);
+    tr.querySelector(".mail_body").value = text; autosize(tr.querySelector(".mail_body"));
+    toast("Mail body written – please check it before sending.", before ? { action: "Undo", ms: 8000, onAction: () => {
+      r.mail_body = before; queueSave(r, ["mail_body"]); syncRow(tr, r, null);
+    } } : { ms: 4000 });
+  } catch (e) {
+    toast("Could not write the mail body: " + e.message, { error: true, ms: 10000 });
+  } finally {
+    delete gen.dataset.busy; updateMailButtons(tr, r);
+  }
 }
 function autosize(t) { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; }
 
@@ -534,8 +591,8 @@ setInterval(() => { if (today() !== lastDay) { if (viewDate === lastDay) viewDat
 function csvCell(v) { v = String(v ?? ""); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 $("#exportCsv").onclick = () => {
   const rows = [...calls.values()].sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.created_at || "").localeCompare(b.created_at || ""));
-  const lines = [["Date", "Caller", "Info", "Text", "Status", "Notes"].join(",")]
-    .concat(rows.map(r => [ukDate(r.date), r.caller, r.info, r.mail_to, r.status, r.notes].map(csvCell).join(",")));
+  const lines = [["Date", "Caller", "Info", "Mail Body", "Text", "Status", "Notes"].join(",")]
+    .concat(rows.map(r => [ukDate(r.date), r.caller, r.info, r.mail_body, r.mail_to, r.status, r.notes].map(csvCell).join(",")));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" }));
   a.download = `Call Log ${today()}.csv`; a.click();
@@ -580,6 +637,7 @@ function csvToRows(text) {
     caller: findCol(headers, ["caller", "caller number", "number", "phone", "telefon", "nummer"]),
     info: findCol(headers, ["info", "information"]),
     mail_to: findCol(headers, ["text", "mail to", "mailto", "mail_to"]),
+    mail_body: findCol(headers, ["mail body", "mail_body"]),
     status: findCol(headers, ["status"]),
     notes: findCol(headers, ["notes", "notizen", "note"]),
   };
@@ -588,7 +646,7 @@ function csvToRows(text) {
   return data.slice(1).map((r, i) => ({
     id: uuid(),
     date: fromUkDate(get(r, "date")),
-    caller: get(r, "caller"), info: get(r, "info"), mail_to: get(r, "mail_to"),
+    caller: get(r, "caller"), info: get(r, "info"), mail_body: get(r, "mail_body"), mail_to: get(r, "mail_to"),
     status: cleanStatus(get(r, "status")), notes: get(r, "notes"),
     imported: true,
     created_at: new Date(Date.UTC(2000, 0, 1) + i * 1000).toISOString(),   // keeps the file's order, before all new calls
