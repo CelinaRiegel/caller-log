@@ -289,6 +289,7 @@ function supabaseDb(client) {
 
 // ---------- saving ----------
 const pending = new Map();     // id -> fields waiting to be saved
+const inserting = new Map();   // id -> insert still running
 const timers = new Map();
 function queueSave(r, fields) {
   const p = pending.get(r.id) || {};
@@ -315,7 +316,9 @@ async function publishDraft(r) {
   try {
     const row = { id: r.id, created_at: r.created_at };
     for (const f of FIELDS) row[f] = r[f] || (f === "date" ? null : "");
-    await db.insert([row]);
+    const p = db.insert([row]);
+    inserting.set(r.id, p);
+    try { await p; } finally { inserting.delete(r.id); }
     markUnsaved(r.id, false);
   } catch (e) {
     markUnsaved(r.id, true);
@@ -333,14 +336,17 @@ function visibleRows() {
   return [...calls.values(), ...drafts].filter(r => r.date === viewDate)
     .sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
 }
-function render() {
+function render({ ensureEmptyRow = false } = {}) {
   if (!viewDate) return;
   $("#viewDate").value = viewDate;
-  // keep one empty row ready on today's page
-  if (viewDate === today() && !drafts.some(d => d.date === viewDate)) { drafts.push(newDraft()); saveDrafts(); }
+  // when opening a day, have one empty row ready (not after every change – otherwise a deleted
+  // empty row would immediately come back)
+  if (ensureEmptyRow && viewDate === today() && !drafts.some(d => d.date === viewDate)) { drafts.push(newDraft()); saveDrafts(); }
   // Update the rows in place. The row someone is typing in is never moved or rebuilt,
   // so live updates from the team don't make the cursor jump.
-  const active = document.activeElement, activeTr = active && active.closest ? active.closest("#rows tr") : null;
+  const active = document.activeElement;
+  const typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+  const activeTr = typing ? active.closest("#rows tr") : null;
   const tbody = $("#rows");
   const want = visibleRows(), wantIds = new Set(want.map(r => r.id));
   tbody.querySelectorAll("tr:not([data-id])").forEach(t => t.remove());
@@ -451,19 +457,25 @@ function refreshMarks() {
   });
 }
 
+const deletedIds = new Set();   // so a late "saved" message can't bring a deleted row back
 async function deleteRow(r) {
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest(`tr[data-id="${r.id}"]`)) document.activeElement.blur();
   if (r.draft) { drafts = drafts.filter(d => d !== r); saveDrafts(); render(); return; }
+  deletedIds.add(r.id);
   calls.delete(r.id); pending.delete(r.id); clearTimeout(timers.get(r.id));
   rebuildIndex(); render();
   try {
+    await inserting.get(r.id)?.catch(() => {});   // row still being created? delete it after that
     await db.remove(r.id);
     toast("Row deleted.", { action: "Undo", ms: 8000, onAction: () => restoreRow(r) });
   } catch (e) {
+    deletedIds.delete(r.id);
     calls.set(r.id, r); rebuildIndex(); render();
     toast("Could not delete – check the internet connection.", { error: true, ms: 8000 });
   }
 }
 async function restoreRow(r) {
+  deletedIds.delete(r.id);
   calls.set(r.id, r); rebuildIndex(); render();
   const row = { id: r.id, created_at: r.created_at, created_by: r.created_by, imported: !!r.imported };
   for (const f of FIELDS) row[f] = r[f] ?? (f === "date" ? null : "");
@@ -474,6 +486,7 @@ async function restoreRow(r) {
 function onRemoteChange(type, row) {
   if (type === "DELETE") { if (!calls.has(row.id)) return; calls.delete(row.id); }
   else {
+    if (deletedIds.has(row.id)) return;
     const mine = pending.get(row.id) || {};        // don't let an older copy overwrite what I'm typing
     const cur = calls.get(row.id);
     if (cur) Object.assign(cur, row, mine); else calls.set(row.id, { ...row, ...mine });
@@ -501,17 +514,17 @@ async function reloadAll() {
 }
 
 // ---------- day navigation ----------
-$("#prevDay").onclick = () => { viewDate = addDays(viewDate, -1); render(); };
-$("#nextDay").onclick = () => { viewDate = addDays(viewDate, 1); render(); };
-$("#todayBtn").onclick = () => { viewDate = today(); render(); };
-$("#viewDate").onchange = e => { if (e.target.value) { viewDate = e.target.value; render(); } };
+$("#prevDay").onclick = () => { viewDate = addDays(viewDate, -1); render({ ensureEmptyRow: true }); };
+$("#nextDay").onclick = () => { viewDate = addDays(viewDate, 1); render({ ensureEmptyRow: true }); };
+$("#todayBtn").onclick = () => { viewDate = today(); render({ ensureEmptyRow: true }); };
+$("#viewDate").onchange = e => { if (e.target.value) { viewDate = e.target.value; render({ ensureEmptyRow: true }); } };
 $("#addRow").onclick = () => {
   drafts.push(newDraft()); saveDrafts(); render();
   const inputs = document.querySelectorAll("#rows .caller"); inputs[inputs.length - 1]?.focus();
 };
 // switch to the new day at midnight (UK time) if today's page is open
 let lastDay = today();
-setInterval(() => { if (today() !== lastDay) { if (viewDate === lastDay) viewDate = today(); lastDay = today(); render(); } }, 60000);
+setInterval(() => { if (today() !== lastDay) { if (viewDate === lastDay) viewDate = today(); lastDay = today(); render({ ensureEmptyRow: true }); } }, 60000);
 
 // ---------- CSV export / import ----------
 function csvCell(v) { v = String(v ?? ""); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
@@ -659,6 +672,7 @@ async function startApp(dataLayer, email) {
     drafts = loadDrafts().filter(d => !hasContent(d));
     viewDate = today();
     await reloadAll();
+    render({ ensureEmptyRow: true });
     show("app");
     db.subscribe(onRemoteChange, onConnStatus);
   } catch (e) {
