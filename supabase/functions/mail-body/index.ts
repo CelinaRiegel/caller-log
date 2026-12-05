@@ -4,7 +4,11 @@
 // Optional secret GEMINI_MODEL switches the model without changing this code.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") || "gemini-4-hydrogen";
+// GEMINI_MODEL may list several models, comma-separated (e.g. "gemini-4-hydrogen,other-model"):
+// if one is overloaded or too slow, the next one is tried. With one model it is tried twice.
+const MODELS = (Deno.env.get("GEMINI_MODEL") || "gemini-4-hydrogen").split(",").map((m) => m.trim()).filter(Boolean);
+const ATTEMPTS = MODELS.length > 1 ? MODELS : [MODELS[0], MODELS[0]];
+const DEADLINE_MS = 130_000; // Supabase stops a function after 150 s
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -65,14 +69,32 @@ Reply with the finished e-mail body only: plain text, no markdown, no comments b
 // The mail is short, so the model is asked to think only briefly (thinkingLevel "low"); if a model
 // does not accept that setting, the request is sent once more without it.
 async function gemini(system: string, user: string): Promise<string> {
+  const started = Date.now();
+  let last: HttpError | null = null;
+  for (const [i, model] of ATTEMPTS.entries()) {
+    const left = DEADLINE_MS - (Date.now() - started);
+    if (left < 15_000) break;
+    if (i > 0) await new Promise((r) => setTimeout(r, 1500));
+    try {
+      return await geminiOnce(model, system, user, Math.min(left, 60_000));
+    } catch (e) {
+      // try again only when Gemini is busy or slow; other errors won't get better
+      if (e instanceof HttpError && e.retry) { last = e; continue; }
+      throw e;
+    }
+  }
+  throw last ?? new HttpError(503, "Gemini is busy right now – try again in a minute.");
+}
+
+async function geminiOnce(model: string, system: string, user: string, timeoutMs: number): Promise<string> {
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) throw new HttpError(500, "The Gemini API key is missing (Edge Function secret GEMINI_API_KEY).");
   const send = async (lowThinking: boolean) => {
     const t0 = Date.now();
     try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
@@ -83,13 +105,13 @@ async function gemini(system: string, user: string): Promise<string> {
           },
         }),
       });
-      console.log("Gemini", GEMINI_MODEL, res.status, `${Date.now() - t0} ms`, lowThinking ? "(low thinking)" : "");
+      console.log("Gemini", model, res.status, `${Date.now() - t0} ms`, lowThinking ? "(low thinking)" : "");
       return res;
     } catch (e) {
       console.error("Gemini fetch failed after", Date.now() - t0, "ms", e);
       if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError"))
-        throw new HttpError(504, "Gemini took too long to answer – try again.");
-      throw new HttpError(502, "Could not reach Gemini – try again.");
+        throw new HttpError(504, "Gemini took too long to answer – try again in a minute.", true);
+      throw new HttpError(502, "Could not reach Gemini – try again.", true);
     }
   };
   let res = await send(true);
@@ -101,10 +123,12 @@ async function gemini(system: string, user: string): Promise<string> {
   }
   if (!res.ok) {
     console.error("Gemini error", res.status, await res.text());
-    if (res.status === 429) throw new HttpError(429, "Gemini limit reached (free tier) – try again in a minute.");
+    if (res.status === 429) throw new HttpError(429, "Gemini limit reached (free tier) – try again in a minute.", true);
+    if (res.status === 503 || res.status === 500)
+      throw new HttpError(503, "Gemini is busy right now (high demand) – try again in a minute.", true);
     if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404)
       throw new HttpError(500, `Gemini rejected the request (${res.status}) – check the API key and model name.`);
-    throw new HttpError(502, `AI service error (${res.status}) – try again.`);
+    throw new HttpError(502, `AI service error (${res.status}) – try again.`, true);
   }
   const data = await res.json();
   if (data.promptFeedback?.blockReason) throw new HttpError(422, "Gemini declined to write this e-mail.");
@@ -115,7 +139,9 @@ async function gemini(system: string, user: string): Promise<string> {
     cand?.finishReason === "SAFETY" ? "Gemini declined to write this e-mail." : "The AI returned an empty answer – try again.");
   return text;
 }
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+class HttpError extends Error {
+  constructor(public status: number, message: string, public retry = false) { super(message); }
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });

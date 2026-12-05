@@ -294,7 +294,7 @@ function supabaseDb(client) {
     async signOut() { await client.auth.signOut(); },
     async generateMailBody(payload) {
       const call = client.functions.invoke("mail-body", { body: payload });
-      const late = new Promise((_, no) => setTimeout(() => no(new Error("no answer after 2 minutes – try again.")), 120000));
+      const late = new Promise((_, no) => setTimeout(() => no(new Error("no answer from the server – try again.")), 150000));
       const { data, error } = await Promise.race([call, late]);
       if (error) {
         let msg = error.message;
