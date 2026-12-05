@@ -1,35 +1,42 @@
 # Caller Log
 
-A simple web app (a single `index.html`) for logging phone calls.
+A web app for logging phone calls as a team. The page is hosted on GitHub Pages; the data lives in a
+Supabase database, so several people can work in it at the same time and see each other's entries live.
 
-## Publish on GitHub Pages
+Live: https://celinariegel.github.io/caller-log/
 
-1. Create a new repository on github.com, e.g. `caller-log`.
-2. Upload `index.html` ("Add file → Upload files").
-3. **Settings → Pages → Source: "Deploy from a branch", branch `main`, folder `/ (root)`** → Save.
-4. After about a minute the app is live at `https://<your-username>.github.io/caller-log/`.
+## Using it
 
-⚠️ **Do NOT upload the caller CSV to the repository.** GitHub Pages is public, so the phone
-numbers would be visible to anyone. Keep the CSV on your computer and open it in the app.
-
-## Usage
-
-- **Open CSV**: pick your existing caller CSV. In Chrome/Edge the app remembers the file
-  (on the next visit you may have to click "Reconnect file" once).
-- Type a number → if it is already in the CSV the field turns **green** and the earlier info shows up in **Notes**.
-  `+49 171 …`, `0049171…` and `0171/…` are recognised as the same number.
+- Sign in with the e-mail and password you were given.
+- **+ New row** adds a call. Everything is saved automatically and shows up for the whole team.
+- **Green** number = this caller has called before; their earlier info appears in **Notes**
+  (`+44 …`, `44…`, `0…` and numbers without country code are matched).
 - **Orange** number = the same number has called more than once on the same day.
-- **Status** colours the whole cell (admin, resi, kato, checked, zendesk, problem, done).
-  `resi` and `admin` fill an empty Notes field with their standard text.
-- "Today" is always the **UK date** (Europe/London), whatever the computer's time zone.
-- The **Calls per day** chart shows today and the 5 days before (Sundays skipped).
-- Deleting a row can be undone for a few seconds ("Undo").
-- **Date** defaults to today but can be changed, e.g. to move a call to tomorrow. Rows dated in the
-  future stay in the table and are only saved to the CSV once their day has come.
-- Everything is saved automatically in the browser (also when the tab is closed).
-- **End of day → CSV**: appends all entries up to today to the CSV.
-  - Chrome/Edge: written directly into the opened file.
-  - Safari/Firefox: an updated CSV is downloaded – replace your old file with it.
+- **Status** colours the whole cell. `resi` and `admin` fill an empty Notes field with their standard text.
+- **Date** defaults to today (UK time). Change it to move a call to another day; use ‹ › or the date field
+  at the top to look at other days.
+- **Calls per day** chart: today and the 5 days before (Sundays skipped), all team members.
+- **Export CSV** downloads everything (columns `Date, Caller, Info, Text, Status, Notes`), e.g. for Excel or backups.
+- **Import CSV** adds calls from an old CSV once (it warns if calls were imported before).
+- Deleting a row can be undone for a few seconds.
 
-CSV columns are matched by their header (`Caller Number`/`Number`/`Phone`, `Info`, `Notes`, `Date` …).
-`;` and `,` separators are detected automatically. Dates are written as `DD.MM.YYYY`.
+## Managing the team (Supabase dashboard)
+
+Two things are needed for each person:
+
+1. **Authentication → Users → Add user → Create new user**: e-mail + password, tick *Auto Confirm User*.
+2. **SQL Editor**: `insert into public.team_members (email) values ('name@company.com');`
+
+Someone who has an account but is not in `team_members` can sign in but sees no data.
+To remove someone: delete the user under Authentication → Users and
+`delete from public.team_members where email = 'name@company.com';`
+
+## Setup (once)
+
+1. Create a Supabase project (region: London).
+2. Run [`setup.sql`](setup.sql) in the SQL Editor (put the team e-mails at the bottom first).
+3. Authentication → Sign In / Providers: turn **off** "Allow new users to sign up".
+4. Put the Project URL and the public *anon / publishable* key into `index.html` (`SUPABASE_URL`, `SUPABASE_KEY`).
+   Never put the *service_role / secret* key in here.
+
+⚠️ Never commit CSV or Excel files with caller data – this repository is public (`.gitignore` blocks them).
