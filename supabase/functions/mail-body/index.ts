@@ -15,11 +15,13 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
 // ---------------------------------------------------------------------------------------------
-// Templates per status. {signature} is replaced with the team member's name.
-// To add another status later: add an entry here (and its rules below), then redeploy.
+// Templates per status. Each status is always signed by the same person (signature), whoever
+// is logged in. To add another status later (e.g. admin, signed by Luka Cassells): add an
+// entry here with its template, rules and signature, then redeploy.
 // ---------------------------------------------------------------------------------------------
-const TEMPLATES: Record<string, { template: string; rules: string }> = {
+const TEMPLATES: Record<string, { template: string; rules: string; signature: string }> = {
   resi: {
+    signature: "Jamie Cassells",
     template: `Hi Team,
 
 We received the residential inquiry below:
@@ -100,7 +102,6 @@ Deno.serve(async (req) => {
   });
   const { data: isMember, error: authError } = await sb.rpc("is_team_member");
   if (authError || !isMember) return json({ error: "Not signed in or not on the team list." }, 403);
-  const { data: displayName } = await sb.rpc("my_display_name");
 
   let body: { status?: string; info?: string; caller?: string };
   try { body = await req.json(); } catch { return json({ error: "Invalid request." }, 400); }
@@ -111,7 +112,7 @@ Deno.serve(async (req) => {
   if (!info) return json({ error: "Info is empty – write the call notes first." }, 400);
   if (info.length > 20000) return json({ error: "Info is too long." }, 400);
 
-  const template = entry.template.replace("{signature}", displayName || "JLL Concierge Team");
+  const template = entry.template.replace("{signature}", entry.signature);
 
   try {
     const text = await gemini(
