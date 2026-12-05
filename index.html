@@ -299,6 +299,7 @@ function queueSave(r, fields) {
   timers.set(r.id, setTimeout(() => flush(r.id), 500));
 }
 async function flush(id) {
+  await inserting.get(id)?.catch(() => {});      // the row must exist before it can be changed
   const patch = pending.get(id); if (!patch) return;
   pending.delete(id);
   try { await db.update(id, patch); markUnsaved(id, false); }
@@ -341,7 +342,7 @@ function render({ ensureEmptyRow = false } = {}) {
   $("#viewDate").value = viewDate;
   // when opening a day, have one empty row ready (not after every change – otherwise a deleted
   // empty row would immediately come back)
-  if (ensureEmptyRow && viewDate === today() && !drafts.some(d => d.date === viewDate)) { drafts.push(newDraft()); saveDrafts(); }
+  // (no automatic empty row: every row lives in the shared database, so all team members see the same rows)
   // Update the rows in place. The row someone is typing in is never moved or rebuilt,
   // so live updates from the team don't make the cursor jump.
   const active = document.activeElement;
@@ -360,7 +361,7 @@ function render({ ensureEmptyRow = false } = {}) {
     if (tr === activeTr) { cursor = tr.nextSibling; continue; }
     tbody.insertBefore(tr, cursor);
   }
-  if (!tbody.children.length) tbody.innerHTML = `<tr><td colspan="7" class="empty">No calls on this day.</td></tr>`;
+  if (!tbody.children.length) tbody.innerHTML = `<tr><td colspan="7" class="empty">No calls on this day yet – click “+ New row”.</td></tr>`;
   refreshMarks();
   drawChart();
   $("#pastBanner").hidden = viewDate === today();
@@ -518,9 +519,12 @@ $("#prevDay").onclick = () => { viewDate = addDays(viewDate, -1); render({ ensur
 $("#nextDay").onclick = () => { viewDate = addDays(viewDate, 1); render({ ensureEmptyRow: true }); };
 $("#todayBtn").onclick = () => { viewDate = today(); render({ ensureEmptyRow: true }); };
 $("#viewDate").onchange = e => { if (e.target.value) { viewDate = e.target.value; render({ ensureEmptyRow: true }); } };
+// a new row is saved to the shared database right away, so the whole team sees it (also while empty)
 $("#addRow").onclick = () => {
-  drafts.push(newDraft()); saveDrafts(); render();
-  const inputs = document.querySelectorAll("#rows .caller"); inputs[inputs.length - 1]?.focus();
+  const r = newDraft(); delete r.draft;
+  publishDraft(r);
+  render();
+  document.querySelector(`#rows tr[data-id="${r.id}"] .caller`)?.focus();
 };
 // switch to the new day at midnight (UK time) if today's page is open
 let lastDay = today();
@@ -669,7 +673,7 @@ async function startApp(dataLayer, email) {
   try {
     if (db.isTeamMember && !(await db.isTeamMember())) { $("#noTeamEmail").textContent = email; show("screenNoTeam"); started = false; return; }
     await migrateOldRows().catch(() => {});
-    drafts = loadDrafts().filter(d => !hasContent(d));
+    drafts = []; saveDrafts();   // old local-only empty rows are no longer used
     viewDate = today();
     await reloadAll();
     render({ ensureEmptyRow: true });
