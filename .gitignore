@@ -1,0 +1,5 @@
+# Never publish caller data – GitHub Pages is public
+*.csv
+*.xlsx
+*.xls
+.DS_Store

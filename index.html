@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caller Log</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --line: #d9dde3; --text: #1d232b; --muted: #6b7480;
+    --accent: #2f6fde; --green: #d6f5dc; --green-line: #3aa657; --warn: #fff4d6; --warn-line: #e0a800;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 18px; margin: 0 12px 0 0; }
+  #fileInfo { color: var(--muted); margin-right: auto; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); background: var(--card); border-radius: 6px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  main { padding: 16px; }
+  .banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; background: var(--warn); border: 1px solid var(--warn-line); }
+  .banner[hidden] { display: none; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; min-width: 1050px; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px; vertical-align: top; text-align: left; }
+  th { background: #eef1f5; font-weight: 600; padding: 8px 6px; }
+  td input, td select, td textarea { width: 100%; font: inherit; padding: 5px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; }
+  td input:focus, td select:focus, td textarea:focus { outline: none; border-color: var(--accent); background: #fff; }
+  td textarea { resize: vertical; min-height: 32px; }
+  .col-date { width: 150px; }
+  td input.date { color: var(--muted); }
+  td input.date.future { color: #8a5a00; background: var(--warn); border-color: var(--warn-line); }
+  .known { background: var(--green) !important; border-color: var(--green-line) !important; }
+  /* same number more than once on the same day – wins over green */
+  .dupe { background: #ffd9a8 !important; border-color: #f47b0f !important; color: #7a3a00; font-weight: 600; }
+  .col-number { width: 170px; } .col-status { width: 130px; } .col-del { width: 36px; }
+  .del { border: none; background: none; color: var(--muted); font-size: 16px; padding: 4px 8px; }
+  .del:hover { color: #c0392b; }
+  /* each status has its own colour */
+  /* the whole status cell gets the colour, plus a matching bar at the start of the row */
+  select.status { font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+  td.st select.status, td.st select.status:focus { background: transparent; color: inherit; }
+  tr[data-status="admin"]   { --st-bg: #5b2a86; --st-fg: #fff; }    /* dark purple */
+  tr[data-status="resi"]    { --st-bg: #e5359a; --st-fg: #fff; }    /* pink */
+  tr[data-status="kato"]    { --st-bg: #ffd60a; --st-fg: #3a2e00; } /* yellow */
+  tr[data-status="checked"] { --st-bg: #1f6fe5; --st-fg: #fff; }    /* blue */
+  tr[data-status="zendesk"] { --st-bg: #f47b0f; --st-fg: #fff; }    /* orange */
+  tr[data-status="problem"] { --st-bg: #d62828; --st-fg: #fff; }    /* red */
+  tr[data-status="done"]    { --st-bg: #2a9d3f; --st-fg: #fff; }    /* green */
+  tr[data-status]:not([data-status=""]) td.st { background: var(--st-bg); color: var(--st-fg); }
+  tr[data-status]:not([data-status=""]) td:first-child { box-shadow: inset 6px 0 var(--st-bg); }
+  select.status option { background: #fff; color: #1d232b; }   /* keep the open dropdown readable */
+  .hint { color: var(--muted); margin-top: 10px; font-size: 13px; }
+  .chart-card { margin-top: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px 10px; position: relative; max-width: 720px; }
+  .chart-card h2 { font-size: 15px; margin: 0; }
+  .chart-sub { margin: 2px 0 10px; color: var(--muted); font-size: 12px; }
+  .chart { display: flex; align-items: flex-end; gap: 2px; height: 180px; border-bottom: 1px solid var(--line); }
+  .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; cursor: default; }
+  .chart .val { font-size: 12px; font-weight: 600; margin-bottom: 4px; color: var(--text); }
+  .chart .bar { width: 60%; max-width: 56px; background: #8fb0ee; border-radius: 4px 4px 0 0; min-height: 0; transition: height .2s; }
+  .chart .col.today .bar { background: var(--accent); }
+  .chart .col:hover .bar { filter: brightness(.9); }
+  .chart-days { display: flex; gap: 2px; }
+  .chart-days span { flex: 1; text-align: center; font-size: 12px; color: var(--muted); padding-top: 4px; }
+  .chart-days span.today { color: var(--text); font-weight: 600; }
+  .chart-tip { position: absolute; background: #1d232b; color: #fff; font-size: 12px; padding: 5px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; transform: translate(-50%, -100%); }
+  .chart-tip[hidden] { display: none; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #1d232b; color: #fff; padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; display: flex; gap: 12px; align-items: center; max-width: 90vw; z-index: 5; }
+  #toast.show { opacity: 1; pointer-events: auto; }
+  #toast button { background: none; border: 1px solid #fff6; color: #fff; padding: 3px 10px; font-weight: 600; }
+  #toast.error { background: #b3261e; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Caller Log</h1>
+  <span id="fileInfo">No CSV loaded</span>
+  <button id="openCsv">Open CSV</button>
+  <button id="addRow">+ New row</button>
+  <button id="endDay" class="primary">End of day → CSV</button>
+  <input type="file" id="fileFallback" accept=".csv,text/csv" hidden>
+</header>
+
+<main>
+  <div id="staleBanner" class="banner" hidden></div>
+  <div id="excelBanner" class="banner" hidden></div>
+  <div id="storageBanner" class="banner" hidden>This browser window blocks storage, so entries are <b>not saved</b> if you close or reload the page. Open the app from its web address (GitHub Pages) in Chrome or Edge, not as a file preview or in a private window.</div>
+  <div id="reconnectBanner" class="banner" hidden>
+    The CSV file you used last time needs to be reconnected. <button id="reconnect">Reconnect file</button>
+  </div>
+
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th class="col-date">Date</th><th class="col-number">Caller Number</th><th>Info</th><th>Mail To</th>
+        <th class="col-status">Status</th><th>Notes</th><th class="col-del"></th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  </div>
+  <section class="chart-card">
+    <h2>Calls per day</h2>
+    <p class="chart-sub">Today and the 5 days before (Sundays skipped) · CSV entries + today's table</p>
+    <div id="chart" class="chart" role="img"></div>
+    <div id="chartTip" class="chart-tip" hidden></div>
+  </section>
+
+  <p class="hint">
+    Entries are saved automatically in this browser. Green number = caller is already in the CSV; their earlier info appears in “Notes”.
+    “End of day” appends all entries up to today to the CSV. Rows dated in the future (e.g. moved to tomorrow) stay in the table until their day.
+  </p>
+</main>
+<div id="toast"></div>
+
+<script>
+const COLUMNS = ["Date", "Caller Number", "Info", "Mail To", "Status", "Notes"];
+const STATUSES = ["", "admin", "resi", "kato", "checked", "zendesk", "problem", "done"];
+// Standard Notes text for some statuses. Only used when Notes is empty (or still holds another
+// standard text) – existing notes, e.g. the history of a known caller, are never overwritten.
+const STATUS_NOTES = {
+  resi: "UK Residential Inquiry - JLL Concierge",
+  admin: "JLL Non-revenue / Admin Inquiry",
+};
+const isStatusNote = t => Object.values(STATUS_NOTES).includes(t);
+const LS_KEY = "callerlog.rows.v1";
+const FS_SUPPORTED = "showOpenFilePicker" in window;
+
+let rows = [];              // [{id, date, number, info, mailTo, status, notes, autoNotes}]
+let history = [];           // rows from the CSV: {number, date, info, notes, raw}
+let historyIndex = new Map();
+let csvMeta = { delimiter: ",", headers: COLUMNS.slice(), text: "", name: "" };
+let fileHandle = null;
+
+// ---------- helpers ----------
+// Dates are stored as ISO (YYYY-MM-DD) and written to the CSV as DD.MM.YYYY.
+// "Today" is always the UK date (Europe/London), whatever time zone this computer is in.
+const UK_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" });
+const today = () => UK_DATE.format(new Date());                       // "YYYY-MM-DD"
+const addDays = (isoDate, n) => { const d = new Date(isoDate + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const weekday = isoDate => new Date(isoDate + "T12:00:00Z").getUTCDay();  // 0 = Sunday
+// the separator ("." or "/") is taken from the dates already in the CSV
+const toCsvDate = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); const t = csvMeta.dateSep || "/"; return m ? `${m[3]}${t}${m[2]}${t}${m[1]}` : (s || ""); };
+const fromCsvDate = s => { const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(s || ""); return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : s; };
+const $ = s => document.querySelector(s);
+// Small message at the bottom. Native alert()/confirm() popups are avoided on purpose:
+// some browser windows block them, and then buttons silently stop working.
+function toast(msg, { action, onAction, ms = 3000, error = false } = {}) {
+  const t = $("#toast");
+  t.innerHTML = ""; t.classList.toggle("error", error);
+  t.append(document.createTextNode(msg));
+  if (action) {
+    const b = document.createElement("button"); b.textContent = action;
+    b.onclick = () => { t.classList.remove("show"); onAction(); };
+    t.append(b);
+  }
+  t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms);
+}
+// Browser storage can be blocked (private mode, file previews). The app must keep working then,
+// it just can't remember entries – so all access goes through these two helpers.
+function store(k, v) {
+  try { localStorage.setItem(k, v); return true; }
+  catch { $("#storageBanner").hidden = false; return false; }
+}
+function read(k) { try { return localStorage.getItem(k); } catch { $("#storageBanner").hidden = false; return null; } }
+function save() { store(LS_KEY, JSON.stringify(rows)); drawChart(); }
+function load() { try { return (JSON.parse(read(LS_KEY)) || []).map(r => ({ ...r, date: fromCsvDate(r.date) })); } catch { return []; } }
+
+// Phone numbers come in many shapes (Excel drops the "+"): "+44 7911 123456", "447911123456",
+// "07911 123456" and "7911123456" should all count as the same number.
+// So: keep only digits, drop leading zeros (00 prefix / trunk 0), then compare from the END:
+// two numbers match if the shorter one is the tail of the longer one (country code missing).
+const MIN_MATCH = 8;   // the shorter number needs at least this many digits to match by its tail
+function normNumber(s) { return String(s || "").replace(/\D/g, "").replace(/^0+/, ""); }
+function sameNumber(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return short.length >= MIN_MATCH && long.endsWith(short);
+}
+const bucket = k => k.slice(-MIN_MATCH);   // index key: last digits
+
+// ---------- CSV ----------
+function detectDelimiter(text) {
+  const first = text.split(/\r?\n/)[0] || "";
+  const counts = [";", ",", "\t"].map(d => [d, first.split(d).length]);
+  counts.sort((a, b) => b[1] - a[1]);
+  return counts[0][1] > 1 ? counts[0][0] : ";";
+}
+function parseCSV(text, delim) {
+  const out = []; let row = [], field = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === delim) { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); out.push(row); row = []; field = "";
+    } else field += c;
+  }
+  if (field !== "" || row.length) { row.push(field); out.push(row); }
+  return out.filter(r => r.some(v => v.trim() !== ""));
+}
+function csvCell(v, delim) {
+  v = String(v ?? "");
+  return /["\r\n]/.test(v) || v.includes(delim) ? '"' + v.replace(/"/g, '""') + '"' : v;
+}
+
+// Find a column by a list of possible header names (case-insensitive, partial).
+function findCol(headers, candidates) {
+  const h = headers.map(x => x.trim().toLowerCase());
+  for (const c of candidates) { const i = h.indexOf(c); if (i >= 0) return i; }
+  for (const c of candidates) { const i = h.findIndex(x => x.includes(c)); if (i >= 0) return i; }
+  return -1;
+}
+
+function loadHistory(text, name) {
+  text = text.replace(/^﻿/, "");
+  const delim = detectDelimiter(text);
+  const data = parseCSV(text, delim);
+  if (!data.length) { csvMeta = { delimiter: delim, headers: COLUMNS.slice(), text: "", name }; history = []; buildIndex(); return; }
+  const headers = data[0];
+  const iNum = findCol(headers, ["caller number", "caller", "number", "nummer", "telefon", "phone", "tel"]);
+  const iInfo = findCol(headers, ["info", "information"]);
+  const iNotes = findCol(headers, ["notes", "notizen", "note", "bemerkung"]);
+  const iDate = findCol(headers, ["date", "datum"]);
+  if (iNum < 0) { toast("Could not find a phone number column in the CSV (e.g. “Caller”).", { error: true, ms: 8000 }); }
+  history = data.slice(1).map(r => ({
+    number: iNum >= 0 ? r[iNum] : "",
+    date: iDate >= 0 ? r[iDate] : "",
+    info: iInfo >= 0 ? r[iInfo] : "",
+    notes: iNotes >= 0 ? r[iNotes] : "",
+  }));
+  const sample = history.map(h => /^\d{1,2}([./])\d{1,2}\1\d{4}$/.exec(h.date.trim())).find(Boolean);
+  csvMeta = { delimiter: delim, headers, text, name, dateSep: sample ? sample[1] : "/" };
+  // Excel turns long numbers into "4.47911E+11" – the digits are gone and can't be matched.
+  const broken = history.filter(h => /\d[.,]\d+e\+\d+/i.test(h.number)).length;
+  $("#excelBanner").hidden = !broken;
+  $("#excelBanner").textContent = `Warning: ${broken} number(s) in the CSV look like “4.47911E+11”. Excel shortened them, so they can't be matched. ` +
+    `Fix: in Excel, format the number column as “Text” (or import the CSV via Data → From Text/CSV) and re-enter those numbers.`;
+  buildIndex();
+  $("#fileInfo").textContent = `${name} · ${history.length} previous entries`;
+  render();
+}
+function buildIndex() {
+  historyIndex = new Map();
+  for (const h of history) {
+    h.key = normNumber(h.number);
+    if (!h.key) continue;
+    const b = bucket(h.key);
+    if (!historyIndex.has(b)) historyIndex.set(b, []);
+    historyIndex.get(b).push(h);
+  }
+}
+
+// Build the text that goes into Notes for a known number.
+function lookupText(number, selfId) {
+  const k = normNumber(number);
+  if (k.length < 6) return null;
+  const parts = [];
+  for (const h of historyIndex.get(bucket(k)) || []) {
+    if (!sameNumber(k, h.key)) continue;
+    const t = [h.info, h.notes].filter(Boolean).join(" – ");
+    if (t) parts.push((h.date ? h.date + ": " : "") + t);
+    else parts.push((h.date ? h.date + ": " : "") + "(no info)");
+  }
+  // also earlier calls of today that are not in the CSV yet
+  for (const r of rows) {
+    if (r.id === selfId || r.exported || !sameNumber(normNumber(r.number), k)) continue;
+    if (r.info) parts.push(toCsvDate(r.date) + ": " + r.info);
+  }
+  return parts.length ? parts.join("\n") : null;
+}
+
+// ---------- table ----------
+function newRow() {
+  return { id: Date.now().toString(36) + Math.random().toString(36).slice(2), date: today(), number: "", info: "", mailTo: "", status: "", notes: "", autoNotes: "" };
+}
+function render() {
+  const tbody = $("#rows");
+  tbody.innerHTML = "";
+  // empty rows left over from an earlier day get today's date
+  rows.forEach(r => { if (!r.number && !r.info && !r.mailTo && !r.notes && !r.status && r.date < today()) r.date = today(); });
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  const visible = rows.filter(r => !r.exported);
+  if (!visible.length) { rows.push(newRow()); save(); return render(); }
+  for (const r of visible) tbody.appendChild(rowEl(r));
+  checkStale();
+  refreshDupes();
+  drawChart();
+}
+function rowEl(r) {
+  const tr = document.createElement("tr");
+  tr.dataset.id = r.id;
+  tr.innerHTML = `
+    <td><input class="date" type="date" title="Change the date, e.g. to move this call to tomorrow"></td>
+    <td><input class="number" type="tel" placeholder="+49 …"></td>
+    <td><textarea class="info" rows="1"></textarea></td>
+    <td><input class="mailTo" type="text"></td>
+    <td class="st"><select class="status">${STATUSES.map(s => `<option value="${s}">${s || "—"}</option>`).join("")}</select></td>
+    <td><textarea class="notes" rows="1"></textarea></td>
+    <td><button class="del" title="Delete row">✕</button></td>`;
+  const dateEl = tr.querySelector(".date");
+  dateEl.value = r.date;
+  const markFuture = () => dateEl.classList.toggle("future", r.date > today());
+  markFuture();
+  tr.dataset.status = r.status;
+  const num = tr.querySelector(".number"), notes = tr.querySelector(".notes"), status = tr.querySelector(".status");
+  num.value = r.number; tr.querySelector(".info").value = r.info; tr.querySelector(".mailTo").value = r.mailTo;
+  status.value = r.status; status.dataset.status = r.status; notes.value = r.notes;
+
+  const updateKnown = () => {
+    const found = lookupText(r.number, r.id);
+    num.classList.toggle("known", !!found);
+    // Only overwrite Notes if the user hasn't written their own text there.
+    if (found && (r.notes === "" || r.notes === r.autoNotes)) { r.notes = found; r.autoNotes = found; notes.value = found; autosize(notes); }
+    if (!found && r.notes === r.autoNotes && r.autoNotes) { r.notes = ""; r.autoNotes = ""; notes.value = ""; }
+  };
+  updateKnown();
+
+  tr.addEventListener("input", e => {
+    const f = e.target.className.split(" ")[0];
+    if (!(f in r)) return;
+    r[f] = e.target.value;
+    if (f === "number") updateKnown();
+    if (f === "number" || f === "date") refreshDupes();
+    if (f === "status") {
+      status.dataset.status = r.status; tr.dataset.status = r.status;
+      if (r.notes === "" || isStatusNote(r.notes)) {
+        r.notes = STATUS_NOTES[r.status] || "";
+        notes.value = r.notes; autosize(notes);
+      }
+    }
+    if (f === "date") { if (!r.date) { r.date = today(); dateEl.value = r.date; } markFuture(); }
+    if (e.target.tagName === "TEXTAREA") autosize(e.target);
+    save();
+  });
+  tr.querySelector(".del").onclick = () => {
+    const index = rows.indexOf(r);
+    rows = rows.filter(x => x !== r); save(); render();
+    if (r.number || r.info || r.notes || r.mailTo || r.status)
+      toast("Row deleted.", { action: "Undo", ms: 8000, onAction: () => { rows.splice(index, 0, r); save(); render(); } });
+  };
+  tr.querySelectorAll("textarea").forEach(t => requestAnimationFrame(() => autosize(t)));
+  return tr;
+}
+function autosize(t) { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; }
+
+function checkStale() {
+  const old = rows.filter(r => !r.exported && r.date < today() && (r.number || r.info));
+  const b = $("#staleBanner");
+  b.hidden = !old.length;
+  if (old.length) b.textContent = `Note: ${old.length} entries from an earlier day (${[...new Set(old.map(r => toCsvDate(r.date)))].join(", ")}) have not been saved to the CSV yet. “End of day” will include them.`;
+}
+
+$("#addRow").onclick = () => {
+  rows.push(newRow()); save(); render();
+  const inputs = document.querySelectorAll("#rows .number"); inputs[inputs.length - 1].focus();
+};
+
+// ---------- file handling ----------
+async function openCsv() {
+  if (!FS_SUPPORTED) { $("#fileFallback").click(); return; }
+  try {
+    const [h] = await window.showOpenFilePicker({ types: [{ description: "CSV", accept: { "text/csv": [".csv"] } }] });
+    await useHandle(h);
+  } catch (e) { if (e.name !== "AbortError") toast(e.message, { error: true, ms: 8000 }); }
+}
+async function useHandle(h) {
+  fileHandle = h;
+  await idbSet("handle", h).catch(() => {});   // remembering the file is optional
+  const file = await h.getFile();
+  loadHistory(await file.text(), file.name);
+  $("#reconnectBanner").hidden = true;
+}
+$("#openCsv").onclick = openCsv;
+$("#fileFallback").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  loadHistory(await f.text(), f.name);
+  store("callerlog.csvCache", JSON.stringify({ name: f.name, text: csvMeta.text }));
+};
+
+async function endDay() {
+  // rows dated in the future (moved to a later day) are kept for that day
+  const todo = rows.filter(r => !r.exported && r.date <= today() && (r.number || r.info || r.mailTo || r.notes || r.status));
+  const later = rows.filter(r => !r.exported && r.date > today() && (r.number || r.info)).length;
+  if (!todo.length) { toast(later ? `Nothing to save yet – ${later} row(s) are dated for a later day.` : "No new entries."); return; }
+  if (!csvMeta.name) { toast("No CSV loaded – click “Open CSV” first, then “End of day” again.", { error: true, ms: 8000 }); return; }
+
+  const d = csvMeta.delimiter;
+  const headers = csvMeta.text ? csvMeta.headers : COLUMNS;
+  const map = { "date": "date", "datum": "date", "caller number": "number", "caller": "number", "number": "number", "nummer": "number",
+                "info": "info", "mail to": "mailTo", "mailto": "mailTo", "text": "mailTo", "status": "status", "notes": "notes", "notizen": "notes" };
+  const lines = todo.map(r => headers.map(h => {
+    const key = map[h.trim().toLowerCase()];
+    // Don't write the auto-filled history text back into the CSV, only own notes.
+    let v = key === "date" ? toCsvDate(r.date) : key ? r[key] : "";
+    if (key === "notes" && r.notes === r.autoNotes) v = "";
+    return csvCell(v, d);
+  }).join(d));
+
+  let text = csvMeta.text ? csvMeta.text.replace(/\s*$/, "") : headers.map(h => csvCell(h, d)).join(d);
+  text += "\r\n" + lines.join("\r\n") + "\r\n";
+
+  try {
+    if (fileHandle) {
+      if ((await fileHandle.queryPermission({ mode: "readwrite" })) !== "granted" &&
+          (await fileHandle.requestPermission({ mode: "readwrite" })) !== "granted") throw new Error("No write permission");
+      // re-read file in case it was changed elsewhere, then append
+      const current = (await (await fileHandle.getFile()).text()).replace(/^﻿/, "");
+      const merged = current.replace(/\s*$/, "") + "\r\n" + lines.join("\r\n") + "\r\n";
+      const w = await fileHandle.createWritable(); await w.write("﻿" + merged); await w.close();
+      loadHistory(merged, csvMeta.name);
+      toast(`${todo.length} entries saved to ${csvMeta.name}` + (later ? ` · ${later} kept for a later day` : ""));
+    } else {
+      const name = csvMeta.name || "callers.csv";
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }));
+      a.download = name; a.click();
+      loadHistory(text, name);
+      store("callerlog.csvCache", JSON.stringify({ name, text }));
+      toast(`Downloaded updated ${name} – replace your old file with it.`);
+    }
+    todo.forEach(r => r.exported = true);
+    rows = rows.filter(r => !r.exported);
+    save(); render();
+  } catch (e) { toast("Saving failed: " + e.message, { error: true, ms: 10000 }); }
+}
+$("#endDay").onclick = endDay;
+
+// ---------- remember the file handle between visits (Chrome/Edge) ----------
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open("callerlog", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbSet(k, v) { const db = await idb(); return new Promise(res => { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(v, k); tx.oncomplete = res; }); }
+async function idbGet(k) { const db = await idb(); return new Promise(res => { const r = db.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }); }
+
+$("#reconnect").onclick = async () => {
+  const h = await idbGet("handle");
+  if (h && (await h.requestPermission({ mode: "readwrite" })) === "granted") await useHandle(h);
+};
+
+// ---------- chart: entries per day ----------
+function chartDays() {
+  const days = [today()];
+  let d = today();
+  while (days.length < 6) { d = addDays(d, -1); if (weekday(d) !== 0) days.unshift(d); }
+  return days;
+}
+function countsByDay() {
+  const c = new Map();
+  const add = d => c.set(d, (c.get(d) || 0) + 1);
+  for (const h of history) if ((h.number || h.info) && h.date) add(fromCsvDate(h.date.trim()));
+  for (const r of rows) if (!r.exported && (r.number || r.info)) add(r.date);
+  return c;
+}
+// Orange = this number appears more than once on the same day (in the table or already in the CSV).
+// All rows involved are updated, so the earlier call turns orange too.
+function refreshDupes() {
+  document.querySelectorAll("#rows tr").forEach(tr => {
+    const r = rows.find(x => x.id === tr.dataset.id);
+    if (!r) return;
+    const k = normNumber(r.number);
+    let dup = false;
+    if (k.length >= 6) {
+      dup = rows.some(o => o !== r && !o.exported && o.date === r.date && sameNumber(normNumber(o.number), k)) ||
+            (historyIndex.get(bucket(k)) || []).some(h => fromCsvDate((h.date || "").trim()) === r.date && sameNumber(k, h.key));
+    }
+    const input = tr.querySelector(".number");
+    input.classList.toggle("dupe", dup);
+    input.title = dup ? "This number has called more than once on this day" : "";
+  });
+}
+function drawChart() {
+  const el = $("#chart"); if (!el) return;
+  const days = chartDays(), counts = countsByDay();
+  const vals = days.map(d => counts.get(d) || 0);
+  const max = Math.max(1, ...vals);
+  const label = d => d === today() ? "Today" : new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" });
+  el.innerHTML = days.map((d, i) =>
+    `<div class="col${d === today() ? " today" : ""}" data-i="${i}">
+       <span class="val">${vals[i]}</span>
+       <div class="bar" style="height:${(vals[i] / max) * 85}%"></div>
+     </div>`).join("");
+  let axis = el.nextElementSibling;
+  if (!axis || !axis.classList.contains("chart-days")) { axis = document.createElement("div"); axis.className = "chart-days"; el.after(axis); }
+  axis.innerHTML = days.map(d => `<span class="${d === today() ? "today" : ""}">${label(d)}</span>`).join("");
+  el.setAttribute("aria-label", "Calls per day: " + days.map((d, i) => `${label(d)} ${vals[i]}`).join(", "));
+  // hover tooltip
+  const tip = $("#chartTip"), card = el.parentElement;
+  el.querySelectorAll(".col").forEach(col => {
+    const i = +col.dataset.i;
+    col.onmouseenter = () => {
+      const long = new Date(days[i] + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+      tip.textContent = `${long}: ${vals[i]} call${vals[i] === 1 ? "" : "s"}`;
+      const b = col.querySelector(".bar").getBoundingClientRect(), c = card.getBoundingClientRect();
+      tip.style.left = (b.left + b.width / 2 - c.left) + "px";
+      tip.style.top = (b.top - c.top - 22) + "px";
+      tip.hidden = false;
+    };
+    col.onmouseleave = () => tip.hidden = true;
+  });
+}
+// if the app stays open past midnight (UK time), switch to the new day
+let lastDay = today();
+setInterval(() => { if (today() !== lastDay) { lastDay = today(); render(); } }, 60000);
+
+(async function init() {
+  rows = load();
+  render();
+  if (FS_SUPPORTED) {
+    const h = await idbGet("handle").catch(() => null);
+    if (h) {
+      if ((await h.queryPermission({ mode: "readwrite" })) === "granted") await useHandle(h);
+      else { $("#reconnectBanner").hidden = false; $("#fileInfo").textContent = h.name + " (not connected)"; }
+    }
+  } else {
+    const c = JSON.parse(read("callerlog.csvCache") || "null");
+    if (c) loadHistory(c.text, c.name);
+  }
+})();
+</script>
+</body>
+</html>
