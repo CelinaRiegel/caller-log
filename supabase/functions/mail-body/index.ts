@@ -65,15 +65,24 @@ Reply with the finished e-mail body only: plain text, no markdown, no comments b
 async function gemini(system: string, user: string): Promise<string> {
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) throw new HttpError(500, "The Gemini API key is missing (Edge Function secret GEMINI_API_KEY).");
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { maxOutputTokens: 8192 },
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+      method: "POST",
+      signal: AbortSignal.timeout(90_000),
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: user }] }],
+        generationConfig: { maxOutputTokens: 8192 },
+      }),
+    });
+  } catch (e) {
+    console.error("Gemini fetch failed", e);
+    if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError"))
+      throw new HttpError(504, "Gemini took too long to answer – try again.");
+    throw new HttpError(502, "Could not reach Gemini – try again.");
+  }
   if (!res.ok) {
     console.error("Gemini error", res.status, await res.text());
     if (res.status === 429) throw new HttpError(429, "Gemini limit reached (free tier) – try again in a minute.");

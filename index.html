@@ -293,12 +293,15 @@ function supabaseDb(client) {
     },
     async signOut() { await client.auth.signOut(); },
     async generateMailBody(payload) {
-      const { data, error } = await client.functions.invoke("mail-body", { body: payload });
+      const call = client.functions.invoke("mail-body", { body: payload });
+      const late = new Promise((_, no) => setTimeout(() => no(new Error("no answer after 2 minutes – try again.")), 120000));
+      const { data, error } = await Promise.race([call, late]);
       if (error) {
         let msg = error.message;
         try { const b = await error.context.json(); if (b && b.error) msg = b.error; } catch {}
         throw new Error(msg);
       }
+      if (!data || typeof data.mail_body !== "string") throw new Error("unexpected answer from the server.");
       return data.mail_body;
     },
   };
