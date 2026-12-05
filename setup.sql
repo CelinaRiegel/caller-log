@@ -45,6 +45,10 @@ create policy "team insert" on public.calls for insert to authenticated with che
 create policy "team update" on public.calls for update to authenticated using (public.is_team_member()) with check (public.is_team_member());
 create policy "team delete" on public.calls for delete to authenticated using (public.is_team_member());
 
+-- Signed-in users may use the table (the policies above still limit it to the team).
+-- Newer Supabase projects don't grant this automatically.
+grant select, insert, update, delete on public.calls to authenticated;
+
 -- 3. Live updates between users ----------------------------------------------
 do $$ begin
   alter publication supabase_realtime add table public.calls;
