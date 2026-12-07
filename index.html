@@ -83,6 +83,11 @@
   .chart-tip { position: absolute; background: #1d232b; color: #fff; font-size: 12px; padding: 5px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; transform: translate(-50%, -100%); }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #1d232b; color: #fff; padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; display: flex; gap: 12px; align-items: center; max-width: 90vw; z-index: 5; }
   #toast.show { opacity: 1; pointer-events: auto; }
+  #pmMenu { position: fixed; z-index: 4; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px #0003; max-height: 260px; overflow-y: auto; padding: 4px 0; min-width: 200px; }
+  #pmMenu div { padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+  #pmMenu div.on { background: var(--accent); color: #fff; }
+  #pmMenu div.new { color: var(--muted); font-style: italic; border-top: 1px solid var(--line); }
+  #pmMenu div.new.on { color: #fff; }
   #toast button { background: none; border: 1px solid #fff6; color: #fff; padding: 3px 10px; font-weight: 600; }
   #toast.error { background: #b3261e; }
   /* full-page screens: login, not configured, not on team */
@@ -174,7 +179,7 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
 </main>
 </div>
 <div id="toast"></div>
-<datalist id="pmList"></datalist>
+<div id="pmMenu" role="listbox" hidden></div>
 
 <script>
 const STATUSES = ["", "admin", "resi", "kato", "checked", "zendesk", "problem", "done"];
@@ -483,9 +488,69 @@ function updateNotes(tr, r, skip) {
 // ---------- PM list (Mail To for admin calls) ----------
 let pmNames = [];
 const pmKey = n => n.trim().replace(/\s+/g, " ").toLowerCase();
-function renderPmList() {
-  $("#pmList").innerHTML = pmNames.map(n => `<option value="${esc(n)}"></option>`).join("");
+// Own dropdown instead of the browser's: it stays open while typing and never shows the browser's contacts.
+let pmFor = null, pmItems = [], pmOn = -1;     // input the menu belongs to, shown names, highlighted one
+function renderPmList() { if (pmFor) openPmMenu(pmFor); }
+function openPmMenu(input) {
+  if (!input.isConnected || input.dataset.pm !== "1") { closePmMenu(); return; }
+  pmFor = input;
+  const q = pmKey(input.value);
+  const starts = pmNames.filter(n => pmKey(n).startsWith(q));
+  const inside = pmNames.filter(n => !pmKey(n).startsWith(q) && pmKey(n).includes(q));
+  pmItems = starts.concat(inside);
+  const exact = pmNames.some(n => pmKey(n) === q);
+  const menu = $("#pmMenu");
+  menu.innerHTML = pmItems.map((n, i) => `<div role="option" data-i="${i}">${esc(n)}</div>`).join("") +
+    (q && !exact ? `<div class="new" data-i="-1">New: “${esc(input.value.trim())}” – added to the list when you leave the field</div>` : "");
+  if (!menu.children.length) { closePmMenu(); pmFor = input; return; }
+  pmOn = q && pmItems.length ? 0 : -1;
+  menu.hidden = false; placePmMenu(); markPm();
 }
+function placePmMenu() {
+  if (!pmFor || $("#pmMenu").hidden) return;
+  if (!pmFor.isConnected) { closePmMenu(); return; }
+  const b = pmFor.getBoundingClientRect(), menu = $("#pmMenu");
+  menu.style.left = Math.max(4, Math.min(b.left, innerWidth - menu.offsetWidth - 4)) + "px";
+  const below = innerHeight - b.bottom, h = Math.min(menu.scrollHeight + 10, 260);
+  menu.style.top = (below < h && b.top > below ? Math.max(4, b.top - h - 2) : b.bottom + 2) + "px";
+  menu.style.minWidth = b.width + "px";
+}
+function markPm() {
+  $("#pmMenu").querySelectorAll("div[role=option]").forEach((d, i) => {
+    d.classList.toggle("on", i === pmOn);
+    if (i === pmOn) d.scrollIntoView({ block: "nearest" });
+  });
+}
+function closePmMenu() { $("#pmMenu").hidden = true; pmFor = null; pmOn = -1; }
+function pickPm(name) {
+  const input = pmFor; if (!input) return;
+  input.value = name;
+  input.dispatchEvent(new Event("input", { bubbles: true }));   // saves it like typing would
+  closePmMenu();
+}
+document.addEventListener("focusin", e => { if (e.target.matches?.(".mail_to[data-pm='1']")) openPmMenu(e.target); });
+document.addEventListener("click", e => { if (e.target.matches?.(".mail_to[data-pm='1']") && !pmFor) openPmMenu(e.target); });
+document.addEventListener("input", e => { if (e.target.matches?.(".mail_to[data-pm='1']")) openPmMenu(e.target); });
+document.addEventListener("focusout", e => { if (e.target === pmFor) closePmMenu(); });
+document.addEventListener("keydown", e => {
+  if (e.target !== pmFor || $("#pmMenu").hidden) {
+    if (e.key === "ArrowDown" && e.target.matches?.(".mail_to[data-pm='1']")) { openPmMenu(e.target); e.preventDefault(); }
+    return;
+  }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (!pmItems.length) return;
+    pmOn = (pmOn + (e.key === "ArrowDown" ? 1 : -1) + pmItems.length) % pmItems.length;
+    if (pmOn < 0) pmOn = 0;
+    markPm(); e.preventDefault();
+  } else if (e.key === "Enter" && pmOn >= 0) { pickPm(pmItems[pmOn]); e.preventDefault(); }
+  else if (e.key === "Escape") { closePmMenu(); e.preventDefault(); }
+});
+$("#pmMenu").addEventListener("mousedown", e => {
+  e.preventDefault();                                            // keep the focus in the field
+  const d = e.target.closest("div[data-i]"); if (!d) return;
+  if (+d.dataset.i >= 0) pickPm(pmItems[+d.dataset.i]); else closePmMenu();
+});
+addEventListener("scroll", placePmMenu, true); addEventListener("resize", placePmMenu);
 async function loadPms() {
   if (!db.loadPms) return;
   try { pmNames = (await db.loadPms()).sort((a, b) => a.localeCompare(b)); renderPmList(); }
@@ -494,8 +559,9 @@ async function loadPms() {
 // the dropdown is only offered while the row's status is admin
 function updatePmField(tr, r) {
   const el = tr.querySelector(".mail_to"), on = PM_STATUSES.includes(r.status);
-  if (on) { el.setAttribute("list", "pmList"); el.placeholder = "PM – pick or type"; }
-  else { el.removeAttribute("list"); el.placeholder = ""; }
+  if (on === (el.dataset.pm === "1")) return;
+  if (on) { el.dataset.pm = "1"; el.placeholder = "PM – pick or type"; if (document.activeElement === el) openPmMenu(el); }
+  else { delete el.dataset.pm; el.placeholder = ""; if (pmFor === el) closePmMenu(); }
 }
 async function rememberPm(value) {
   const name = value.trim().replace(/\s+/g, " ");
