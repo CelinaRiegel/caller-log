@@ -174,6 +174,7 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
 </main>
 </div>
 <div id="toast"></div>
+<datalist id="pmList"></datalist>
 
 <script>
 const STATUSES = ["", "admin", "resi", "kato", "checked", "zendesk", "problem", "done"];
@@ -187,6 +188,8 @@ const isStatusNote = t => Object.values(STATUS_NOTES).includes(t);
 const FIELDS = ["date", "caller", "info", "mail_body", "mail_to", "status", "notes"];
 // statuses the AI can write a mail body for (templates live in supabase/functions/mail-body)
 const AI_STATUSES = ["resi", "admin", "kato"];   // statuses with a mail template in the mail-body function
+const PM_STATUSES = ["admin"];                    // statuses where Mail To offers the PM list
+const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DRAFTS_KEY = "callerlog.drafts.v2";
 
 // ---------- state ----------
@@ -289,8 +292,13 @@ function supabaseDb(client) {
       return client.channel("calls-live")
         .on("postgres_changes", { event: "*", schema: "public", table: T }, p =>
           onChange(p.eventType, p.eventType === "DELETE" ? p.old : p.new))
+        .on("postgres_changes", { event: "*", schema: "public", table: "pms" }, () => loadPms())
         .subscribe(s => onStatus(s));
     },
+    // list of property managers offered in "Mail To" for admin calls
+    async loadPms() { const { data, error } = await client.from("pms").select("name").order("name"); if (error) throw error; return data.map(p => p.name); },
+    async addPm(name) { const { error } = await client.from("pms").insert({ name }); if (error && error.code !== "23505") throw error; },
+    async removePm(name) { const { error } = await client.from("pms").delete().eq("name", name); if (error) throw error; },
     async signOut() { await client.auth.signOut(); },
     async generateMailBody(payload) {
       const call = client.functions.invoke("mail-body", { body: payload });
@@ -401,7 +409,7 @@ function rowEl(r) {
     <td><textarea class="info" rows="1"></textarea></td>
     <td class="mb"><textarea class="mail_body" rows="2"></textarea>
       <div class="mb-actions"><button class="gen" type="button">✨ Generate</button><button class="copy" type="button">Copy</button></div></td>
-    <td><input class="mail_to" type="text"></td>
+    <td><input class="mail_to" type="text" autocomplete="off"></td>
     <td class="st"><select class="status">${statusOptions(r.status)}</select></td>
     <td><textarea class="notes" rows="1"></textarea></td>
     <td><button class="del" title="Delete row">✕</button></td>`;
@@ -425,7 +433,7 @@ function rowEl(r) {
       }
     }
     if (e.target.tagName === "TEXTAREA") autosize(e.target);
-    updateMailButtons(tr, r);
+    updateMailButtons(tr, r); updatePmField(tr, r);
     if (f === "caller" || f === "date") { rebuildIndex(); refreshMarks(); }
     if (f === "date") tr.querySelector(".date").classList.toggle("future", r.date > today());
 
@@ -443,6 +451,8 @@ function rowEl(r) {
       toast(`Moved to ${longDay(to)}.`, { action: "Show", ms: 6000, onAction: () => { viewDate = to; render(); } });
     }
   });
+  // admin calls: a name typed into Mail To that isn't on the PM list yet is added to it for everyone
+  tr.querySelector(".mail_to").addEventListener("change", e => { if (PM_STATUSES.includes(r.status)) rememberPm(e.target.value); });
   tr.querySelector(".del").onclick = () => deleteRow(r);
   tr.querySelector(".gen").onclick = () => generateMailBody(tr, r);
   tr.querySelector(".copy").onclick = async () => {
@@ -456,7 +466,7 @@ function syncRow(tr, r, skip) {
   const set = (sel, v) => { const el = tr.querySelector(sel); if (el !== skip && el.value !== v) el.value = v; };
   set(".date", r.date || "");
   set(".caller", r.caller); set(".info", r.info); set(".mail_body", r.mail_body || ""); set(".mail_to", r.mail_to);
-  updateMailButtons(tr, r);
+  updateMailButtons(tr, r); updatePmField(tr, r);
   const sel = tr.querySelector(".status");
   if (sel !== skip) { if (![...sel.options].some(o => o.value === r.status)) sel.innerHTML = statusOptions(r.status); sel.value = r.status; }
   tr.dataset.status = r.status;
@@ -470,6 +480,39 @@ function updateNotes(tr, r, skip) {
   const notes = tr.querySelector(".notes");
   if (notes !== skip) { const v = r.notes || tr._history; if (notes.value !== v) { notes.value = v; autosize(notes); } }
 }
+// ---------- PM list (Mail To for admin calls) ----------
+let pmNames = [];
+const pmKey = n => n.trim().replace(/\s+/g, " ").toLowerCase();
+function renderPmList() {
+  $("#pmList").innerHTML = pmNames.map(n => `<option value="${esc(n)}"></option>`).join("");
+}
+async function loadPms() {
+  if (!db.loadPms) return;
+  try { pmNames = (await db.loadPms()).sort((a, b) => a.localeCompare(b)); renderPmList(); }
+  catch (e) { console.warn("PM list not available:", e.message); }   // e.g. setup-pm.sql not run yet
+}
+// the dropdown is only offered while the row's status is admin
+function updatePmField(tr, r) {
+  const el = tr.querySelector(".mail_to"), on = PM_STATUSES.includes(r.status);
+  if (on) { el.setAttribute("list", "pmList"); el.placeholder = "PM – pick or type a new name"; }
+  else { el.removeAttribute("list"); el.placeholder = ""; }
+}
+async function rememberPm(value) {
+  const name = value.trim().replace(/\s+/g, " ");
+  if (!name || !db.addPm || pmNames.some(n => pmKey(n) === pmKey(name))) return;
+  pmNames.push(name); pmNames.sort((a, b) => a.localeCompare(b)); renderPmList();
+  try {
+    await db.addPm(name);
+    toast(`Added “${name}” to the PM list.`, { action: "Undo", ms: 7000, onAction: async () => {
+      pmNames = pmNames.filter(n => n !== name); renderPmList();
+      try { await db.removePm(name); } catch { toast("Could not remove the name.", { error: true }); }
+    } });
+  } catch (e) {
+    pmNames = pmNames.filter(n => n !== name); renderPmList();
+    toast("Could not add the name to the PM list: " + e.message, { error: true, ms: 8000 });
+  }
+}
+
 // ---------- AI mail body ----------
 function updateMailButtons(tr, r) {
   const gen = tr.querySelector(".gen"), copy = tr.querySelector(".copy");
@@ -737,6 +780,7 @@ async function startApp(dataLayer, email) {
     drafts = []; saveDrafts();   // old local-only empty rows are no longer used
     viewDate = today();
     await reloadAll();
+    loadPms();
     render({ ensureEmptyRow: true });
     show("app");
     db.subscribe(onRemoteChange, onConnStatus);
