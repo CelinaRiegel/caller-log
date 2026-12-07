@@ -409,7 +409,7 @@ function rowEl(r) {
     <td><textarea class="info" rows="1"></textarea></td>
     <td class="mb"><textarea class="mail_body" rows="2"></textarea>
       <div class="mb-actions"><button class="gen" type="button">✨ Generate</button><button class="copy" type="button">Copy</button></div></td>
-    <td><input class="mail_to" type="text" autocomplete="off"></td>
+    <td><input class="mail_to" type="text" name="pmpick" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other"></td>
     <td class="st"><select class="status">${statusOptions(r.status)}</select></td>
     <td><textarea class="notes" rows="1"></textarea></td>
     <td><button class="del" title="Delete row">✕</button></td>`;
@@ -494,7 +494,7 @@ async function loadPms() {
 // the dropdown is only offered while the row's status is admin
 function updatePmField(tr, r) {
   const el = tr.querySelector(".mail_to"), on = PM_STATUSES.includes(r.status);
-  if (on) { el.setAttribute("list", "pmList"); el.placeholder = "PM – pick or type a new name"; }
+  if (on) { el.setAttribute("list", "pmList"); el.placeholder = "PM – pick or type"; }
   else { el.removeAttribute("list"); el.placeholder = ""; }
 }
 async function rememberPm(value) {
