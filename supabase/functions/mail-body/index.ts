@@ -49,12 +49,13 @@ qualifiedleads@jll.com
 
 Who is JLL Concierge?
 The JLL Concierge team was implemented in 2017 to assist both potential clients and our brokerage/service teams. As our brokers and various teams tend to be highly in demand with busy schedules, the Concierge team receive and qualify inbound leads which originate from their marketing websites. We ask the right questions, gather and qualify the requirements of the client enabling efficient customer service. For any further questions please do not hesitate to ask.`,
-    rules: `- Phone: digits only, no spaces (keep a leading + if there is one). If the notes contain no phone number, use the caller number.
+    rules: `- Phone: digits only, no spaces (add a + if there is none). If the notes contain no phone number, use the caller number.
+- [Date]: date, days of the week, time of day, "ASAP" becomes "Immediate", first letter in capital "Saturday", "Tomorrow".
 - [viewing of/further information on]: choose the one that fits. If the prospect wants further information instead of a viewing, the preferred viewing date is "TBC".
 - [rent/ sale]: choose the one that fits.
 - [occupancy timeframe]: if the notes give a move-in timeframe, write it as "with a ... occupancy timeframe". "As soon as possible" / "ASAP" becomes "immediate", i.e. "with an immediate occupancy timeframe". If no timeframe is given, leave this part out (the sentence ends after the property).
 - If the caller calls on behalf of someone else, the requirements line reads: "Requirements: [name], on behalf of [the person they represent], is interested in ..." (keep the rest of the sentence).
-- Any further relevant information goes into an extra block directly under the requirements line, starting with "Additional note: ". If the notes say "or similar", the additional note contains "The prospect is also interested in similar properties." Leave the block out completely if there is nothing to add.`,
+- Any additional information goes below the requirements line, separated by one empty line, as "Additional note: ". If the notes say "or similar", the additional note contains "The prospect is also interested in similar properties." Leave the block out completely if there is nothing to add.`,
   },
   admin: {
     signature: "Luka Cassells",
@@ -79,9 +80,10 @@ qualifiedleads@jll.com
 Who is JLL Concierge?
 The JLL Concierge team was implemented in 2017 to assist both potential clients and our brokerage/service teams. As our brokers and various teams tend to be highly in demand with busy schedules, the Concierge team receive and qualify inbound leads which originate from our marketing websites. We ask the right questions, gather relevant information and provide the broker/team with the requirements of the client enabling efficient customer service. For any further questions please do not hesitate to ask.`,
     rules: `- First line label, "[Tenant/Landlord/Caller] name:": choose the one word that fits who called, e.g. "Tenant name: ...". If the notes do not say whether the caller is a tenant or a landlord, use "Caller name:".
-- Third line label, "[Property Manager/JLL Contact]:": in the notes the property manager is always marked with "PM" (e.g. "PM John Smith" / "PM: John Smith") – then the line is "Property Manager: John Smith". If the notes name a "JLL Contact" instead, the line is "JLL Contact: [that name]"; it replaces the property manager line.
+- Third line, "[Property Manager/JLL Contact]: [Name]": if <mail_to> is given, it is the property manager the agent picked for this call – the line is "Property Manager: " followed by exactly that name, whatever the notes say. Only if <mail_to> is empty, take it from the notes:
+- In the notes the property manager is always marked with "PM" (e.g. "PM John Smith" / "PM: John Smith") – then the line is "Property Manager: John Smith". If the notes name a "JLL Contact" instead, the line is "JLL Contact: [that name]"; it replaces the property manager line.
 - When the line is "JLL Contact:", the first line can only be "Landlord name:" or "Caller name:" (never "Tenant name:").
-- Phone: the number from the notes; if the notes contain no phone number, use the caller number.
+- Phone: the number from the notes (add a + if there is none); if the notes contain no phone number, use the caller number.
 - Requirements: [Name] is the person from the first line; [issue] is a short description of what they called about, taken from the notes.`,
   },
   kato: {
@@ -205,7 +207,7 @@ Deno.serve(async (req) => {
   const { data: isMember, error: authError } = await sb.rpc("is_team_member");
   if (authError || !isMember) return json({ error: "Not signed in or not on the team list." }, 403);
 
-  let body: { status?: string; info?: string; caller?: string };
+  let body: { status?: string; info?: string; caller?: string; mail_to?: string };
   try { body = await req.json(); } catch { return json({ error: "Invalid request." }, 400); }
   const status = (body.status ?? "").trim().toLowerCase();
   const info = (body.info ?? "").trim();
@@ -215,11 +217,15 @@ Deno.serve(async (req) => {
   if (info.length > 20000) return json({ error: "Info is too long." }, 400);
 
   const template = entry.template.replace("{signature}", entry.signature ?? "");
+  // admin: the PM picked in "Mail To" (the page sends it only for admin calls)
+  const mailTo = status === "admin" ? (body.mail_to ?? "").trim().slice(0, 200) : "";
 
   try {
     const text = await gemini(
       `${SYSTEM}\n\n<template>\n${template}\n</template>\n\n<rules>\n${entry.rules}\n</rules>`,
-      `<caller_number>${body.caller ?? ""}</caller_number>\n<call_notes>\n${info}\n</call_notes>`,
+      `<caller_number>${body.caller ?? ""}</caller_number>\n` +
+        (status === "admin" ? `<mail_to>${mailTo}</mail_to>\n` : "") +
+        `<call_notes>\n${info}\n</call_notes>`,
     );
     return json({ mail_body: text });
   } catch (e) {

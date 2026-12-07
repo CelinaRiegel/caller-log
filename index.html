@@ -597,7 +597,8 @@ async function generateMailBody(tr, r) {
   gen.dataset.busy = "1"; gen.disabled = true; gen.textContent = "Writing…";
   const before = r.mail_body;
   try {
-    const text = await db.generateMailBody({ status: r.status, info: r.info, caller: r.caller });
+    const text = await db.generateMailBody({ status: r.status, info: r.info, caller: r.caller,
+      mail_to: PM_STATUSES.includes(r.status) ? r.mail_to : "" });
     r.mail_body = text;
     if (r.draft) { delete r.draft; publishDraft(r); } else queueSave(r, ["mail_body"]);
     tr.querySelector(".mail_body").value = text; autosize(tr.querySelector(".mail_body"));
