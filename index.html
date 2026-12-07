@@ -186,7 +186,7 @@ const STATUS_NOTES = {
 const isStatusNote = t => Object.values(STATUS_NOTES).includes(t);
 const FIELDS = ["date", "caller", "info", "mail_body", "mail_to", "status", "notes"];
 // statuses the AI can write a mail body for (templates live in supabase/functions/mail-body)
-const AI_STATUSES = ["resi"];
+const AI_STATUSES = ["resi", "admin", "kato"];   // statuses with a mail template in the mail-body function
 const DRAFTS_KEY = "callerlog.drafts.v2";
 
 // ---------- state ----------
