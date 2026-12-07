@@ -1,12 +1,14 @@
 // Supabase Edge Function "mail-body": turns the Info of a call into the e-mail body for that status,
 // using Google Gemini. The Gemini API key lives only here (secret GEMINI_API_KEY), never in the
 // public web page. Only signed-in team members (public.team_members) can use it.
-// Optional secret GEMINI_MODEL switches the model without changing this code.
+// Optional secret GEMINI_MODEL switches the model(s) without changing this code.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-// GEMINI_MODEL may list several models, comma-separated (e.g. "gemini-4-hydrogen,other-model"):
-// if one is overloaded or too slow, the next one is tried. With one model it is tried twice.
-const MODELS = (Deno.env.get("GEMINI_MODEL") || "gemini-4-hydrogen").split(",").map((m) => m.trim()).filter(Boolean);
+// Models are tried in this order: if one is overloaded ("high demand"), too slow, over its free
+// limit or unknown, the next one is tried. All of these have a free tier (checked Dec 2026).
+// The secret GEMINI_MODEL (comma-separated list) replaces this list without changing the code.
+const DEFAULT_MODELS = "gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite";
+const MODELS = (Deno.env.get("GEMINI_MODEL") || DEFAULT_MODELS).split(",").map((m) => m.trim()).filter(Boolean);
 const ATTEMPTS = MODELS.length > 1 ? MODELS : [MODELS[0], MODELS[0]];
 const DEADLINE_MS = 130_000; // Supabase stops a function after 150 s
 
@@ -119,7 +121,7 @@ async function gemini(system: string, user: string): Promise<string> {
   for (const [i, model] of ATTEMPTS.entries()) {
     const left = DEADLINE_MS - (Date.now() - started);
     if (left < 15_000) break;
-    if (i > 0) await new Promise((r) => setTimeout(r, 1500));
+    if (i > 0) await new Promise((r) => setTimeout(r, 500));
     try {
       return await geminiOnce(model, system, user, Math.min(left, 60_000));
     } catch (e) {
@@ -171,7 +173,9 @@ async function geminiOnce(model: string, system: string, user: string, timeoutMs
     if (res.status === 429) throw new HttpError(429, "Gemini limit reached (free tier) – try again in a minute.", true);
     if (res.status === 503 || res.status === 500)
       throw new HttpError(503, "Gemini is busy right now (high demand) – try again in a minute.", true);
-    if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404)
+    if (res.status === 404)
+      throw new HttpError(500, `Gemini does not know the model "${model}" – check the model name.`, true);
+    if (res.status === 400 || res.status === 401 || res.status === 403)
       throw new HttpError(500, `Gemini rejected the request (${res.status}) – check the API key and model name.`);
     throw new HttpError(502, `AI service error (${res.status}) – try again.`, true);
   }
