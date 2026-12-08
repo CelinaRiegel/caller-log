@@ -611,7 +611,16 @@ async function generateMailBody(tr, r) {
     delete gen.dataset.busy; updateMailButtons(tr, r);
   }
 }
-function autosize(t) { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; }
+// Fit a textarea to its text. Measuring needs the field collapsed for a moment; without the lock
+// below the page gets shorter for that moment and the browser (Safari) scrolls it up.
+function autosize(t) {
+  const root = document.documentElement, x = scrollX, y = scrollY, lock = root.style.minHeight;
+  root.style.minHeight = root.scrollHeight + "px";
+  t.style.height = "auto";
+  t.style.height = t.scrollHeight + 2 + "px";
+  root.style.minHeight = lock;
+  if (scrollX !== x || scrollY !== y) scrollTo(x, y);
+}
 
 // green = called before, orange = more than once on the same day
 function refreshMarks() {
