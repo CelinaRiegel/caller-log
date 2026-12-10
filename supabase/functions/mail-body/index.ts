@@ -52,7 +52,7 @@ The JLL Concierge team was implemented in 2017 to assist both potential clients 
     rules: `- Phone: digits only, no spaces (add a + if there is none). If the notes contain no phone number, use the caller number.
 - [Date]: date, days of the week, time of day, "ASAP" becomes "Immediate", first letter in capital "Saturday", "Tomorrow".
 - [viewing of/further information on]: choose the one that fits. If the prospect wants further information instead of a viewing, the preferred viewing date is "TBC".
-- [rent/ sale]: choose the one that fits.
+- [rent/ sale]: "rent" by default. Write "sale" only if the notes clearly say the prospect wants to buy (e.g. "sale", "buy", "purchase").
 - [occupancy timeframe]: if the notes give a move-in timeframe, write it as "with a ... occupancy timeframe". "As soon as possible" / "ASAP" becomes "immediate", i.e. "with an immediate occupancy timeframe". If no timeframe is given, leave this part out (the sentence ends after the property).
 - If the caller calls on behalf of someone else, the requirements line reads: "Requirements: [name], on behalf of [the person they represent], is interested in ..." (keep the rest of the sentence).
 - Any additional information goes below the requirements line, separated by one empty line, as "Additional note: ". If the notes say "or similar", the additional note contains "The prospect is also interested in similar properties." Leave the block out completely if there is nothing to add.`,
