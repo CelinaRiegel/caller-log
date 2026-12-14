@@ -88,6 +88,13 @@
   #pmMenu div.on { background: var(--accent); color: #fff; }
   #pmMenu div.new { color: var(--muted); font-style: italic; border-top: 1px solid var(--line); }
   #pmMenu div.new.on { color: #fff; }
+  #pmAsk { position: fixed; inset: 0; background: #0005; z-index: 6; display: flex; align-items: center; justify-content: center; }
+  #pmAsk[hidden] { display: none; }
+  #pmAsk .box { background: var(--card); border-radius: 10px; padding: 18px 20px; max-width: 420px; box-shadow: 0 10px 40px #0004; }
+  #pmAsk p { margin: 0 0 16px; line-height: 1.4; }
+  #pmAsk .btns { display: flex; gap: 8px; justify-content: flex-end; }
+  #pmAsk button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  #pmAsk button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   #toast button { background: none; border: 1px solid #fff6; color: #fff; padding: 3px 10px; font-weight: 600; }
   #toast.error { background: #b3261e; }
   /* full-page screens: login, not configured, not on team */
@@ -180,6 +187,12 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
 </div>
 <div id="toast"></div>
 <div id="pmMenu" role="listbox" hidden></div>
+<div id="pmAsk" role="dialog" aria-modal="true" aria-labelledby="pmAskText" hidden>
+  <div class="box">
+    <p id="pmAskText"></p>
+    <div class="btns"><button type="button" id="pmAskNo">No, don't save</button><button type="button" id="pmAskYes" class="primary">Add to PM list</button></div>
+  </div>
+</div>
 
 <script>
 const STATUSES = ["", "admin", "resi", "kato", "checked", "zendesk", "problem", "done"];
@@ -501,7 +514,7 @@ function openPmMenu(input) {
   const exact = pmNames.some(n => pmKey(n) === q);
   const menu = $("#pmMenu");
   menu.innerHTML = pmItems.map((n, i) => `<div role="option" data-i="${i}">${esc(n)}</div>`).join("") +
-    (q && !exact ? `<div class="new" data-i="-1">New: “${esc(input.value.trim())}” – added to the list when you leave the field</div>` : "");
+    (q && !exact ? `<div class="new" data-i="-1">New: “${esc(input.value.trim())}” – not on the list yet</div>` : "");
   if (!menu.children.length) { closePmMenu(); pmFor = input; return; }
   pmOn = q && pmItems.length ? 0 : -1;
   menu.hidden = false; placePmMenu(); markPm();
@@ -563,9 +576,31 @@ function updatePmField(tr, r) {
   if (on) { el.dataset.pm = "1"; el.placeholder = "PM – pick or type"; if (document.activeElement === el) openPmMenu(el); }
   else { delete el.dataset.pm; el.placeholder = ""; if (pmFor === el) closePmMenu(); }
 }
+// A name that isn't on the PM list yet is only added after asking. The name stays in this row's
+// Mail To either way; "No" just keeps it off the shared list (and doesn't ask again for it).
+const pmDeclined = new Set();
+let pmAsking = false;
+function askPm(name) {
+  return new Promise(resolve => {
+    closePmMenu();
+    const box = $("#pmAsk");
+    $("#pmAskText").innerHTML = `“<b>${esc(name)}</b>” is not on the PM list yet. Add it to the list for the whole team?`;
+    box.hidden = false; $("#pmAskYes").focus();
+    const done = yes => { box.hidden = true; box.onkeydown = null; resolve(yes); };
+    $("#pmAskYes").onclick = () => done(true);
+    $("#pmAskNo").onclick = () => done(false);
+    box.onclick = e => { if (e.target === box) done(false); };
+    box.onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); done(false); } };
+  });
+}
 async function rememberPm(value) {
   const name = value.trim().replace(/\s+/g, " ");
-  if (!name || !db.addPm || pmNames.some(n => pmKey(n) === pmKey(name))) return;
+  if (!name || !db.addPm || pmAsking || pmNames.some(n => pmKey(n) === pmKey(name)) || pmDeclined.has(pmKey(name))) return;
+  pmAsking = true;
+  const yes = await askPm(name);
+  pmAsking = false;
+  if (!yes) { pmDeclined.add(pmKey(name)); return; }
+  if (pmNames.some(n => pmKey(n) === pmKey(name))) return;     // someone else added it meanwhile
   pmNames.push(name); pmNames.sort((a, b) => a.localeCompare(b)); renderPmList();
   try {
     await db.addPm(name);
