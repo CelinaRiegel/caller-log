@@ -300,7 +300,7 @@ function matches(r) {
 // Earlier calls of this number, as text for Notes (shown, not saved).
 function historyText(r) {
   const m = matches(r).filter(o => o.info || o.notes)
-    .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.created_at || "").localeCompare(b.created_at || ""));
+    .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.created_at || "").localeCompare(a.created_at || ""));   // newest first
   return m.map(o => (o.date ? ukDate(o.date) + ": " : "") + [o.info, o.notes].filter(Boolean).join(" – ")).join("\n");
 }
 
@@ -397,26 +397,35 @@ function newDraft(date = viewDate) {
   return { id: uuid(), date, caller: "", info: "", mail_body: "", mail_to: "", status: "", notes: "", created_at: new Date().toISOString(), draft: true };
 }
 // order of the rows: by time added (default) or by status – open calls first, "done" last
+// clicking the same header again turns the order round
 let sortBy = (() => { try { return localStorage.getItem("callerlog.sort") === "status" ? "status" : "time"; } catch { return "time"; } })();
+let sortDir = (() => { try { return localStorage.getItem("callerlog.sortDir") === "desc" ? -1 : 1; } catch { return 1; } })();
 const STATUS_ORDER = ["", "problem", "admin", "resi", "kato", "zendesk", "checked", "done"];
 const statusRank = s => { const i = STATUS_ORDER.indexOf(s); return i < 0 ? STATUS_ORDER.length - 1.5 : i; };
 function visibleRows() {
   // imported calls keep their file order at the top, then by (London) time
   const byTime = (a, b) => timeKey(a).localeCompare(timeKey(b)) || (a.created_at || "").localeCompare(b.created_at || "");
   return [...calls.values(), ...drafts].filter(r => r.date === viewDate)
-    .sort((a, b) => sortBy === "status" ? statusRank(a.status) - statusRank(b.status) || byTime(a, b) : byTime(a, b));
+    .sort((a, b) => sortDir * (sortBy === "status" ? statusRank(a.status) - statusRank(b.status) || byTime(a, b) : byTime(a, b)));
+}
+function showSort() {
+  document.querySelectorAll("th.sortable").forEach(th => {
+    const on = th.dataset.sort === sortBy;
+    th.classList.toggle("on", on);
+    th.querySelector(".arrow").textContent = on && sortDir < 0 ? "▲" : "▼";
+    th.title = (th.dataset.sort === "status" ? "Sort by status" : "Sort by the time the call was added") + (on ? " – click again to reverse" : "");
+  });
 }
 function setSort(by) {
+  sortDir = by === sortBy ? -sortDir : 1;
   sortBy = by;
-  try { localStorage.setItem("callerlog.sort", by); } catch {}
-  document.querySelectorAll("th.sortable").forEach(th => th.classList.toggle("on", th.dataset.sort === by));
+  try { localStorage.setItem("callerlog.sort", by); localStorage.setItem("callerlog.sortDir", sortDir < 0 ? "desc" : "asc"); } catch {}
+  showSort();
   if (document.activeElement?.closest?.("#rows")) document.activeElement.blur();   // so the rows can move
   render();
 }
-document.querySelectorAll("th.sortable").forEach(th => {
-  th.classList.toggle("on", th.dataset.sort === sortBy);
-  th.onclick = () => setSort(th.dataset.sort);
-});
+document.querySelectorAll("th.sortable").forEach(th => { th.onclick = () => setSort(th.dataset.sort); });
+showSort();
 function render({ ensureEmptyRow = false } = {}) {
   if (!viewDate) return;
   $("#viewDate").value = viewDate;
