@@ -45,7 +45,6 @@
   th.sortable .arrow { color: var(--muted); font-size: 11px; margin-left: 4px; }
   th.sortable.on .arrow { color: var(--accent); }
   td input.date { color: var(--muted); }
-  td input.date.future { color: #8a5a00; background: var(--warn); border-color: var(--warn-line); }
   .known { background: var(--green) !important; border-color: var(--green-line) !important; }
   /* same number more than once on the same day – wins over green */
   .dupe { background: #ffd9a8 !important; border-color: #f47b0f !important; color: #7a3a00; font-weight: 600; }
@@ -229,13 +228,18 @@ const $ = s => document.querySelector(s);
 // "Today" is always the UK date (Europe/London), whatever time zone this computer is in.
 const UK_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" });
 const today = () => UK_DATE.format(new Date());
-const UK_TIME = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
-// time (London) the call was added – only shown while it is still on the day it was added on
-const addedTime = r => {
-  if (!r.created_at || r.imported) return "";
+// time (London) the call was added. A call moved to another day counts as 09:00 there (start of
+// work); calls imported from the old CSV have no time.
+const UK_STAMP = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+function timeKey(r) {                       // "YYYY-MM-DD HH:MM:SS" in London time, for showing and sorting
+  if (r.imported || !r.created_at) return "";
   const t = new Date(r.created_at);
-  return isNaN(t) || UK_DATE.format(t) !== r.date ? "" : UK_TIME.format(t);
-};                       // "YYYY-MM-DD"
+  if (isNaN(t)) return "";
+  const k = UK_STAMP.format(t).replace(",", "");
+  return k.slice(0, 10) === r.date ? k : `${r.date} 09:00:00`;
+}
+const addedTime = r => timeKey(r).slice(11, 16);                       // "YYYY-MM-DD"
 const addDays = (isoDate, n) => { const d = new Date(isoDate + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const weekday = isoDate => new Date(isoDate + "T12:00:00Z").getUTCDay();  // 0 = Sunday
 const ukDate = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : (iso || ""); };
@@ -397,7 +401,8 @@ let sortBy = (() => { try { return localStorage.getItem("callerlog.sort") === "s
 const STATUS_ORDER = ["", "problem", "admin", "resi", "kato", "zendesk", "checked", "done"];
 const statusRank = s => { const i = STATUS_ORDER.indexOf(s); return i < 0 ? STATUS_ORDER.length - 1.5 : i; };
 function visibleRows() {
-  const byTime = (a, b) => (a.created_at || "").localeCompare(b.created_at || "");
+  // imported calls keep their file order at the top, then by (London) time
+  const byTime = (a, b) => timeKey(a).localeCompare(timeKey(b)) || (a.created_at || "").localeCompare(b.created_at || "");
   return [...calls.values(), ...drafts].filter(r => r.date === viewDate)
     .sort((a, b) => sortBy === "status" ? statusRank(a.status) - statusRank(b.status) || byTime(a, b) : byTime(a, b));
 }
@@ -482,7 +487,7 @@ function rowEl(r) {
     if (e.target.tagName === "TEXTAREA") autosize(e.target);
     updateMailButtons(tr, r); updatePmField(tr, r);
     if (f === "caller" || f === "date") { rebuildIndex(); refreshMarks(); }
-    if (f === "date") tr.querySelector(".date").classList.toggle("future", r.date > today());
+    if (f === "date") tr.querySelector(".time").textContent = addedTime(r);
 
     if (r.draft) {
       if (hasContent(r)) { delete r.draft; publishDraft(r); } else saveDrafts();
@@ -520,7 +525,6 @@ function syncRow(tr, r, skip) {
   const sel = tr.querySelector(".status");
   if (sel !== skip) { if (![...sel.options].some(o => o.value === r.status)) sel.innerHTML = statusOptions(r.status); sel.value = r.status; }
   tr.dataset.status = r.status;
-  tr.querySelector(".date").classList.toggle("future", (r.date || "") > today());
   tr.querySelector(".time").textContent = addedTime(r);
   tr.title = r.created_by ? `Added by ${r.created_by}` : "";
   updateNotes(tr, r, skip);
