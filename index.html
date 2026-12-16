@@ -31,13 +31,19 @@
   main { padding: 16px; }
   .banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; background: var(--warn); border: 1px solid var(--warn-line); }
   .table-wrap { overflow-x: auto; }
-  table { width: 100%; min-width: 1400px; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+  table { width: 100%; min-width: 1480px; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
   th, td { border-bottom: 1px solid var(--line); padding: 4px; vertical-align: top; text-align: left; }
   th { background: #eef1f5; font-weight: 600; padding: 8px 6px; }
   td input, td select, td textarea { width: 100%; font: inherit; padding: 5px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; }
   td input:focus, td select:focus, td textarea:focus { outline: none; border-color: var(--accent); background: #fff; }
   td textarea { resize: vertical; min-height: 32px; }
-  .col-date { width: 150px; }
+  .col-date { width: 128px; }
+  .col-info { min-width: 340px; } .col-mailto { width: 150px; } .col-notes { min-width: 220px; }
+  td .time { font-size: 11px; color: var(--muted); padding: 0 6px; }
+  th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+  th.sortable:hover { color: var(--accent); }
+  th.sortable .arrow { color: var(--muted); font-size: 11px; margin-left: 4px; }
+  th.sortable.on .arrow { color: var(--accent); }
   td input.date { color: var(--muted); }
   td input.date.future { color: #8a5a00; background: var(--warn); border-color: var(--warn-line); }
   .known { background: var(--green) !important; border-color: var(--green-line) !important; }
@@ -50,7 +56,7 @@
   .mb-actions button { padding: 3px 8px; font-size: 12px; }
   .mb-actions button.gen { border-color: #8b5cf6; color: #5b21b6; }
   .mb-actions button.gen:disabled { border-color: var(--line); color: var(--muted); }
-  .col-number { width: 170px; } .col-status { width: 130px; } .col-del { width: 36px; }
+  .col-number { width: 140px; } .col-status { width: 108px; } .col-del { width: 36px; }
   .del { border: none; background: none; color: var(--muted); font-size: 16px; padding: 4px 8px; }
   .del:hover { color: #c0392b; }
   /* the whole status cell gets the colour, plus a matching bar at the start of the row */
@@ -164,8 +170,8 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
   <table>
     <thead>
       <tr>
-        <th class="col-date">Date</th><th class="col-number">Caller Number</th><th>Info</th><th class="col-mailbody">Mail Body</th><th>Mail To</th>
-        <th class="col-status">Status</th><th>Notes</th><th class="col-del"></th>
+        <th class="col-date sortable" data-sort="time" title="Sort by the time the call was added">Date<span class="arrow">▼</span></th><th class="col-number">Caller Number</th><th class="col-info">Info</th><th class="col-mailbody">Mail Body</th><th class="col-mailto">Mail To</th>
+        <th class="col-status sortable" data-sort="status" title="Sort by status: open calls first, done last">Status<span class="arrow">▼</span></th><th class="col-notes">Notes</th><th class="col-del"></th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -222,7 +228,14 @@ let index = new Map();         // phone-number tail -> rows (for green/orange)
 const $ = s => document.querySelector(s);
 // "Today" is always the UK date (Europe/London), whatever time zone this computer is in.
 const UK_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" });
-const today = () => UK_DATE.format(new Date());                       // "YYYY-MM-DD"
+const today = () => UK_DATE.format(new Date());
+const UK_TIME = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
+// time (London) the call was added – only shown while it is still on the day it was added on
+const addedTime = r => {
+  if (!r.created_at || r.imported) return "";
+  const t = new Date(r.created_at);
+  return isNaN(t) || UK_DATE.format(t) !== r.date ? "" : UK_TIME.format(t);
+};                       // "YYYY-MM-DD"
 const addDays = (isoDate, n) => { const d = new Date(isoDate + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const weekday = isoDate => new Date(isoDate + "T12:00:00Z").getUTCDay();  // 0 = Sunday
 const ukDate = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : (iso || ""); };
@@ -379,10 +392,26 @@ function markUnsaved(id, on) { const tr = document.querySelector(`#rows tr[data-
 function newDraft(date = viewDate) {
   return { id: uuid(), date, caller: "", info: "", mail_body: "", mail_to: "", status: "", notes: "", created_at: new Date().toISOString(), draft: true };
 }
+// order of the rows: by time added (default) or by status – open calls first, "done" last
+let sortBy = (() => { try { return localStorage.getItem("callerlog.sort") === "status" ? "status" : "time"; } catch { return "time"; } })();
+const STATUS_ORDER = ["", "problem", "admin", "resi", "kato", "zendesk", "checked", "done"];
+const statusRank = s => { const i = STATUS_ORDER.indexOf(s); return i < 0 ? STATUS_ORDER.length - 1.5 : i; };
 function visibleRows() {
+  const byTime = (a, b) => (a.created_at || "").localeCompare(b.created_at || "");
   return [...calls.values(), ...drafts].filter(r => r.date === viewDate)
-    .sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
+    .sort((a, b) => sortBy === "status" ? statusRank(a.status) - statusRank(b.status) || byTime(a, b) : byTime(a, b));
 }
+function setSort(by) {
+  sortBy = by;
+  try { localStorage.setItem("callerlog.sort", by); } catch {}
+  document.querySelectorAll("th.sortable").forEach(th => th.classList.toggle("on", th.dataset.sort === by));
+  if (document.activeElement?.closest?.("#rows")) document.activeElement.blur();   // so the rows can move
+  render();
+}
+document.querySelectorAll("th.sortable").forEach(th => {
+  th.classList.toggle("on", th.dataset.sort === sortBy);
+  th.onclick = () => setSort(th.dataset.sort);
+});
 function render({ ensureEmptyRow = false } = {}) {
   if (!viewDate) return;
   $("#viewDate").value = viewDate;
@@ -422,7 +451,7 @@ function rowEl(r) {
   const tr = document.createElement("tr");
   tr.dataset.id = r.id;
   tr.innerHTML = `
-    <td><input class="date" type="date" title="Change the date, e.g. to move this call to tomorrow"></td>
+    <td><input class="date" type="date" title="Change the date, e.g. to move this call to tomorrow"><div class="time"></div></td>
     <td><input class="caller" type="tel" placeholder="+44 …"></td>
     <td><textarea class="info" rows="1"></textarea></td>
     <td class="mb"><textarea class="mail_body" rows="2"></textarea>
@@ -471,6 +500,9 @@ function rowEl(r) {
   });
   // admin calls: a name typed into Mail To that isn't on the PM list yet is added to it for everyone
   tr.querySelector(".mail_to").addEventListener("change", e => { if (PM_STATUSES.includes(r.status)) rememberPm(e.target.value); });
+  tr.querySelector(".status").addEventListener("change", e => {
+    if (sortBy === "status") { e.target.blur(); render(); }
+  });
   tr.querySelector(".del").onclick = () => deleteRow(r);
   tr.querySelector(".gen").onclick = () => generateMailBody(tr, r);
   tr.querySelector(".copy").onclick = async () => {
@@ -489,6 +521,7 @@ function syncRow(tr, r, skip) {
   if (sel !== skip) { if (![...sel.options].some(o => o.value === r.status)) sel.innerHTML = statusOptions(r.status); sel.value = r.status; }
   tr.dataset.status = r.status;
   tr.querySelector(".date").classList.toggle("future", (r.date || "") > today());
+  tr.querySelector(".time").textContent = addedTime(r);
   tr.title = r.created_by ? `Added by ${r.created_by}` : "";
   updateNotes(tr, r, skip);
   tr.querySelectorAll("textarea").forEach(t => requestAnimationFrame(() => autosize(t)));
