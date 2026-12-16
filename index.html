@@ -93,6 +93,20 @@
   #pmMenu div.on { background: var(--accent); color: #fff; }
   #pmMenu div.new { color: var(--muted); font-style: italic; border-top: 1px solid var(--line); }
   #pmMenu div.new.on { color: #fff; }
+  .info-actions { padding: 0 6px 3px; }
+  .info-actions button { padding: 2px 8px; font-size: 12px; }
+  #placeBox { position: fixed; z-index: 4; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0003; width: 380px; max-width: calc(100vw - 8px); padding: 6px; }
+  #placeBox[hidden] { display: none; }
+  #placeBox input { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 5px; outline: none; }
+  #placeList { max-height: 300px; overflow-y: auto; margin-top: 4px; }
+  #placeList div { padding: 5px 8px; cursor: pointer; border-radius: 4px; }
+  #placeList div small { display: block; color: var(--muted); font-size: 12px; }
+  #placeList div.on { background: var(--accent); color: #fff; }
+  #placeList div.on small { color: #fffc; }
+  #placeList div.new { color: var(--muted); font-style: italic; border-top: 1px solid var(--line); margin-top: 2px; }
+  #placeList div.new.on { color: #fff; }
+  #placeList p { margin: 6px 8px; color: var(--muted); font-size: 13px; }
+  #placeBox .foot { font-size: 11px; color: var(--muted); padding: 4px 8px 0; }
   #pmAsk { position: fixed; inset: 0; background: #0005; z-index: 6; display: flex; align-items: center; justify-content: center; }
   #pmAsk[hidden] { display: none; }
   #pmAsk .box { background: var(--card); border-radius: 10px; padding: 18px 20px; max-width: 420px; box-shadow: 0 10px 40px #0004; }
@@ -192,6 +206,11 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
 </div>
 <div id="toast"></div>
 <div id="pmMenu" role="listbox" hidden></div>
+<div id="placeBox" hidden>
+  <input id="placeQ" type="text" placeholder="Street, building or shopping centre in London…" autocomplete="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other">
+  <div id="placeList" role="listbox"></div>
+  <div class="foot">↑↓ choose · Enter insert into Info · Esc close · data © OpenStreetMap</div>
+</div>
 <div id="pmAsk" role="dialog" aria-modal="true" aria-labelledby="pmAskText" hidden>
   <div class="box">
     <p id="pmAskText"></p>
@@ -212,6 +231,7 @@ const FIELDS = ["date", "caller", "info", "mail_body", "mail_to", "status", "not
 // statuses the AI can write a mail body for (templates live in supabase/functions/mail-body)
 const AI_STATUSES = ["resi", "admin", "kato"];   // statuses with a mail template in the mail-body function
 const PM_STATUSES = ["admin"];                    // statuses where Mail To offers the PM list
+const PLACE_STATUSES = ["resi"];                  // statuses with the 📍 London place search under Info
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DRAFTS_KEY = "callerlog.drafts.v2";
 
@@ -334,6 +354,13 @@ function supabaseDb(client) {
     async loadPms() { const { data, error } = await client.from("pms").select("name").order("name"); if (error) throw error; return data.map(p => p.name); },
     async addPm(name) { const { error } = await client.from("pms").insert({ name }); if (error && error.code !== "23505") throw error; },
     async removePm(name) { const { error } = await client.from("pms").delete().eq("name", name); if (error) throw error; },
+    // London streets / buildings (setup-places.sql), typo tolerant
+    async searchPlaces(q) { const { data, error } = await client.rpc("search_places", { q, n: 12 }); if (error) throw error; return data; },
+    async addPlace(p) {
+      const { data, error } = await client.from("places").insert({ ...p, source: "team" }).select("id").single();
+      if (error) throw error; return data.id;
+    },
+    async removePlace(id) { const { error } = await client.from("places").delete().eq("id", id); if (error) throw error; },
     async signOut() { await client.auth.signOut(); },
     async generateMailBody(payload) {
       const call = client.functions.invoke("mail-body", { body: payload });
@@ -467,7 +494,7 @@ function rowEl(r) {
   tr.innerHTML = `
     <td><input class="date" type="date" title="Change the date, e.g. to move this call to tomorrow"><div class="time"></div></td>
     <td><input class="caller" type="tel" placeholder="+44 …"></td>
-    <td><textarea class="info" rows="1"></textarea></td>
+    <td><textarea class="info" rows="1"></textarea><div class="info-actions" hidden><button class="place" type="button" title="Search London streets and buildings and insert one into Info">📍 Find place</button></div></td>
     <td class="mb"><textarea class="mail_body" rows="2"></textarea>
       <div class="mb-actions"><button class="gen" type="button">✨ Generate</button><button class="copy" type="button">Copy</button></div></td>
     <td><input class="mail_to" type="text" name="pmpick" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other"></td>
@@ -519,6 +546,7 @@ function rowEl(r) {
   });
   tr.querySelector(".del").onclick = () => deleteRow(r);
   tr.querySelector(".gen").onclick = () => generateMailBody(tr, r);
+  tr.querySelector(".place").onclick = e => openPlaceBox(tr.querySelector(".info"), e.currentTarget);
   tr.querySelector(".copy").onclick = async () => {
     try { await navigator.clipboard.writeText(r.mail_body); toast("Mail body copied."); }
     catch { tr.querySelector(".mail_body").select(); toast("Press ⌘C to copy."); }
@@ -660,11 +688,105 @@ async function rememberPm(value) {
   }
 }
 
+// ---------- London place search (📍 under Info) ----------
+let placeFor = null, placeSel = [0, 0], placeItems = [], placeOn = -1, placeSeq = 0, placeTimer = null, placeQuery = "";
+const placeText = p => p.kind === "street" || !p.address ? p.name : `${p.name}, ${p.address}`;
+function openPlaceBox(info, btn) {
+  if (pmFor) closePmMenu();
+  placeFor = info;
+  placeSel = [info.selectionStart ?? info.value.length, info.selectionEnd ?? info.value.length];
+  if (document.activeElement !== info) placeSel = [info.value.length, info.value.length];   // never focused: add at the end
+  const box = $("#placeBox"), q = $("#placeQ");
+  box.hidden = false;
+  const b = btn.getBoundingClientRect();
+  box.style.left = Math.max(4, Math.min(b.left, innerWidth - box.offsetWidth - 4)) + "px";
+  const below = innerHeight - b.bottom;
+  box.style.top = (below < 380 && b.top > below ? Math.max(4, b.top - box.offsetHeight - 4) : b.bottom + 4) + "px";
+  q.value = info.value.slice(placeSel[0], placeSel[1]).trim().slice(0, 60);     // selected text = search text
+  q.focus(); q.select();
+  searchPlaces();
+}
+function closePlaceBox(refocus) {
+  $("#placeBox").hidden = true; clearTimeout(placeTimer); placeSeq++;
+  const info = placeFor; placeFor = null;
+  if (refocus && info?.isConnected) { info.focus(); info.setSelectionRange(placeSel[0], placeSel[1]); }
+}
+function showPlaces(html) { $("#placeList").innerHTML = html; }
+async function searchPlaces() {
+  const q = $("#placeQ").value.trim(), seq = ++placeSeq;
+  placeQuery = q; placeItems = []; placeOn = -1;
+  if (q.length < 2) { showPlaces(`<p>Type at least 2 letters – typos are fine.</p>`); return; }
+  if (!db.searchPlaces) { showPlaces(`<p>Place search is not available.</p>`); return; }
+  let found;
+  try { found = await db.searchPlaces(q); }
+  catch (e) {
+    if (seq !== placeSeq) return;
+    showPlaces(`<p>${/search_places|places/.test(e.message) ? "Place search is not set up in the database yet (setup-places.sql)." : "Search failed: " + esc(e.message)}</p>`);
+    return;
+  }
+  if (seq !== placeSeq) return;                                   // a newer search is on its way
+  placeItems = found;
+  const exact = found.some(p => pmKey(p.name) === pmKey(q));
+  showPlaces(found.map((p, i) => `<div role="option" data-i="${i}"><b>${esc(p.name)}</b><small>${esc([p.kind === "street" ? "street" : p.kind === "area" ? "area" : p.address, p.area].filter(Boolean).join(" · "))}</small></div>`).join("") +
+    (!found.length ? `<p>Nothing found.</p>` : "") +
+    (!exact ? `<div class="new" data-i="-1">+ Add “${esc(q)}” as a new place and insert it</div>` : ""));
+  placeOn = found.length ? 0 : -1; markPlace();
+}
+function markPlace() {
+  $("#placeList").querySelectorAll("div[data-i]").forEach(d => {
+    const on = +d.dataset.i === placeOn || (placeOn === placeItems.length && d.dataset.i === "-1");
+    d.classList.toggle("on", on); if (on) d.scrollIntoView({ block: "nearest" });
+  });
+}
+function insertPlace(text) {
+  const info = placeFor; if (!info?.isConnected) { closePlaceBox(); return; }
+  const v = info.value, [a, b] = placeSel;
+  const pre = a > 0 && !/[\s(\["'/]$/.test(v.slice(0, a)) ? " " : "";
+  const post = /^[\p{L}\p{N}(]/u.test(v.slice(b)) ? " " : "";
+  info.value = v.slice(0, a) + pre + text + post + v.slice(b);
+  placeSel = [a + pre.length + text.length, a + pre.length + text.length];
+  closePlaceBox(true);
+  info.dispatchEvent(new Event("input", { bubbles: true }));     // saves it like typing would
+}
+async function pickPlace(i) {
+  if (i >= 0 && i < placeItems.length) { insertPlace(placeText(placeItems[i])); return; }
+  const name = placeQuery.trim().replace(/\s+/g, " ");
+  if (!name) return;
+  insertPlace(name);
+  if (!db.addPlace) return;
+  try {
+    const id = await db.addPlace({ name, kind: "building" });
+    toast(`Added “${name}” to the place list.`, { action: "Undo", ms: 7000, onAction: async () => {
+      try { await db.removePlace(id); } catch { toast("Could not remove the place.", { error: true }); }
+    } });
+  } catch (e) { toast("Inserted, but could not save it to the place list: " + e.message, { error: true, ms: 8000 }); }
+}
+$("#placeQ").addEventListener("input", () => { clearTimeout(placeTimer); placeTimer = setTimeout(searchPlaces, 200); });
+$("#placeQ").addEventListener("keydown", e => {
+  const n = placeItems.length + ($("#placeList .new") ? 1 : 0);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (!n) return;
+    placeOn = (placeOn + (e.key === "ArrowDown" ? 1 : -1) + n) % n; markPlace(); e.preventDefault();
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    if (placeTimer && placeQuery !== $("#placeQ").value.trim()) return;   // results not there yet
+    if (placeOn >= 0) pickPlace(placeOn === placeItems.length ? -1 : placeOn);
+  } else if (e.key === "Escape") { e.preventDefault(); closePlaceBox(true); }
+});
+$("#placeList").addEventListener("mousedown", e => {
+  e.preventDefault();
+  const d = e.target.closest("div[data-i]"); if (d) pickPlace(+d.dataset.i);
+});
+document.addEventListener("mousedown", e => { if (placeFor && !e.target.closest("#placeBox")) closePlaceBox(); }, true);
+// pressing 📍 keeps the cursor in Info, so the place goes where you were typing
+document.addEventListener("mousedown", e => { if (e.target.closest?.("button.place")) e.preventDefault(); });
+
 // ---------- AI mail body ----------
 function updateMailButtons(tr, r) {
   const gen = tr.querySelector(".gen"), copy = tr.querySelector(".copy");
   const supported = AI_STATUSES.includes(r.status);
   gen.hidden = !supported;
+  tr.querySelector(".info-actions").hidden = !PLACE_STATUSES.includes(r.status);
   if (!gen.dataset.busy) {
     gen.disabled = !r.info.trim();
     gen.title = r.info.trim() ? "Write the e-mail from Info with AI" : "Write the call notes in Info first";
