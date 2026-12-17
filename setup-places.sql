@@ -22,7 +22,8 @@ alter table public.places enable row level security;
 drop policy if exists "team read"   on public.places;
 drop policy if exists "team insert" on public.places;
 drop policy if exists "team delete" on public.places;
-create policy "team read"   on public.places for select to authenticated using (public.is_team_member());
+-- (select …) = checked once per search instead of once per row
+create policy "team read"   on public.places for select to authenticated using ((select public.is_team_member()));
 -- in the app, people can only add their own entries, and only remove what they added themselves
 create policy "team insert" on public.places for insert to authenticated
   with check (public.is_team_member() and source = 'team');
@@ -40,7 +41,7 @@ as $$
   with s as (select lower(trim(q)) as t)
   select p.name, p.kind, p.address, p.area
   from public.places p, s
-  where length(s.t) >= 2
+  where length(s.t) >= 3
     and (lower(p.name) like s.t || '%' or lower(p.name) like '%' || s.t || '%' or s.t <% lower(p.name))
   order by lower(p.name) like s.t || '%' desc,
            word_similarity(s.t, lower(p.name)) desc,

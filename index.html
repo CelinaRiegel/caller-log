@@ -715,7 +715,7 @@ function showPlaces(html) { $("#placeList").innerHTML = html; }
 async function searchPlaces() {
   const q = $("#placeQ").value.trim(), seq = ++placeSeq;
   placeQuery = q; placeItems = []; placeOn = -1;
-  if (q.length < 2) { showPlaces(`<p>Type at least 2 letters – typos are fine.</p>`); return; }
+  if (q.length < 3) { showPlaces(`<p>Type at least 3 letters – typos are fine.</p>`); return; }
   if (!db.searchPlaces) { showPlaces(`<p>Place search is not available.</p>`); return; }
   let found;
   try { found = await db.searchPlaces(q); }
