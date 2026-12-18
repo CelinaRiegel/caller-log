@@ -90,10 +90,13 @@
   #toast.show { opacity: 1; pointer-events: auto; }
   #pmMenu { position: fixed; z-index: 4; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px #0003; max-height: 260px; overflow-y: auto; padding: 4px 0; min-width: 200px; }
   #pmMenu div { padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+  #pmMenu div small { display: block; color: var(--muted); font-size: 12px; }
+  #pmMenu div.on small { color: #fffc; }
   #pmMenu div.on { background: var(--accent); color: #fff; }
   #pmMenu div.new { color: var(--muted); font-style: italic; border-top: 1px solid var(--line); }
   #pmMenu div.new.on { color: #fff; }
-  .info-actions { padding: 0 6px 3px; }
+  .info-actions { padding: 0 6px 3px; display: flex; flex-wrap: wrap; gap: 4px; }
+  .info-actions[hidden] { display: none; }
   .info-actions button { padding: 2px 8px; font-size: 12px; }
   #placeBox { position: fixed; z-index: 4; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0003; width: 380px; max-width: calc(100vw - 8px); padding: 6px; }
   #placeBox[hidden] { display: none; }
@@ -209,7 +212,7 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
 <div id="placeBox" hidden>
   <input id="placeQ" type="text" placeholder="Street, building or shopping centre in London…" autocomplete="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other">
   <div id="placeList" role="listbox"></div>
-  <div class="foot">↑↓ choose · Enter insert into Info · Esc close · data © OpenStreetMap</div>
+  <div class="foot">↑↓ choose · Enter <span id="placeDo">insert into Info</span> · Esc close · data © OpenStreetMap</div>
 </div>
 <div id="pmAsk" role="dialog" aria-modal="true" aria-labelledby="pmAskText" hidden>
   <div class="box">
@@ -231,6 +234,7 @@ const FIELDS = ["date", "caller", "info", "mail_body", "mail_to", "status", "not
 // statuses the AI can write a mail body for (templates live in supabase/functions/mail-body)
 const AI_STATUSES = ["resi", "admin", "kato"];   // statuses with a mail template in the mail-body function
 const PM_STATUSES = ["admin"];                    // statuses where Mail To offers the PM list
+const OFFICE_STATUSES = ["resi"];                 // statuses where Mail To offers the JLL offices
 const PLACE_STATUSES = ["resi"];                  // statuses with the 📍 London place search under Info
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DRAFTS_KEY = "callerlog.drafts.v2";
@@ -353,6 +357,8 @@ function supabaseDb(client) {
     // list of property managers offered in "Mail To" for admin calls
     async loadPms() { const { data, error } = await client.from("pms").select("name").order("name"); if (error) throw error; return data.map(p => p.name); },
     async addPm(name) { const { error } = await client.from("pms").insert({ name }); if (error && error.code !== "23505") throw error; },
+    // JLL offices offered in "Mail To" for resi calls (setup-offices.sql)
+    async loadOffices() { const { data, error } = await client.from("offices").select("name,address,email").order("name"); if (error) throw error; return data; },
     async removePm(name) { const { error } = await client.from("pms").delete().eq("name", name); if (error) throw error; },
     // London streets / buildings (setup-places.sql), typo tolerant
     async searchPlaces(q) { const { data, error } = await client.rpc("search_places", { q, n: 12 }); if (error) throw error; return data; },
@@ -494,7 +500,9 @@ function rowEl(r) {
   tr.innerHTML = `
     <td><input class="date" type="date" title="Change the date, e.g. to move this call to tomorrow"><div class="time"></div></td>
     <td><input class="caller" type="tel" placeholder="+44 …"></td>
-    <td><textarea class="info" rows="1"></textarea><div class="info-actions" hidden><button class="place" type="button" title="Search London streets and buildings and insert one into Info">📍 Find place</button></div></td>
+    <td><textarea class="info" rows="1"></textarea><div class="info-actions" hidden><button class="place" type="button" title="Search London streets and buildings and insert one into Info">📍 Find place</button>
+      <button class="listing" data-site="jll" type="button" title="Show JLL's rental listings around this place – each one names its office">JLL</button>
+      <button class="listing" data-site="rightmove" type="button" title="Search this place on Rightmove">Rightmove</button></div></td>
     <td class="mb"><textarea class="mail_body" rows="2"></textarea>
       <div class="mb-actions"><button class="gen" type="button">✨ Generate</button><button class="copy" type="button">Copy</button></div></td>
     <td><input class="mail_to" type="text" name="pmpick" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other"></td>
@@ -547,6 +555,12 @@ function rowEl(r) {
   tr.querySelector(".del").onclick = () => deleteRow(r);
   tr.querySelector(".gen").onclick = () => generateMailBody(tr, r);
   tr.querySelector(".place").onclick = e => openPlaceBox(tr.querySelector(".info"), e.currentTarget);
+  tr.querySelectorAll(".listing").forEach(b => b.onclick = () => {
+    const p = rowPlaces.get(r.id);
+    // known place that is still in Info: search right away; otherwise ask which place is meant
+    if (p && r.info.includes(p.name)) openListing(b.dataset.site, p);
+    else openPlaceBox(tr.querySelector(".info"), b, b.dataset.site);
+  });
   tr.querySelector(".copy").onclick = async () => {
     try { await navigator.clipboard.writeText(r.mail_body); toast("Mail body copied."); }
     catch { tr.querySelector(".mail_body").select(); toast("Press ⌘C to copy."); }
@@ -581,16 +595,19 @@ function renderPmList() { if (pmFor) openPmMenu(pmFor); }
 function openPmMenu(input) {
   if (!input.isConnected || input.dataset.pm !== "1") { closePmMenu(); return; }
   pmFor = input;
-  const q = pmKey(input.value);
-  const starts = pmNames.filter(n => pmKey(n).startsWith(q));
-  const inside = pmNames.filter(n => !pmKey(n).startsWith(q) && pmKey(n).includes(q));
-  pmItems = starts.concat(inside);
-  const exact = pmNames.some(n => pmKey(n) === q);
+  const q = pmKey(input.value), office = input.dataset.list === "office";
+  // what is shown, the small line under it, and what ends up in Mail To
+  const all = office ? offices.map(o => ({ name: o.name, sub: o.email || o.address, value: o.email || o.name }))
+                     : pmNames.map(n => ({ name: n, sub: "", value: n }));
+  const exact = all.some(o => pmKey(o.value) === q);
+  const starts = all.filter(o => pmKey(o.name).startsWith(q));
+  const inside = all.filter(o => !pmKey(o.name).startsWith(q) && pmKey(o.name + " " + o.sub).includes(q));
+  pmItems = office && exact ? all : starts.concat(inside);      // an office is already chosen: offer all, to change it
   const menu = $("#pmMenu");
-  menu.innerHTML = pmItems.map((n, i) => `<div role="option" data-i="${i}">${esc(n)}</div>`).join("") +
-    (q && !exact ? `<div class="new" data-i="-1">New: “${esc(input.value.trim())}” – not on the list yet</div>` : "");
+  menu.innerHTML = pmItems.map((o, i) => `<div role="option" data-i="${i}">${esc(o.name)}${o.sub ? `<small>${esc(o.sub)}</small>` : ""}</div>`).join("") +
+    (q && !exact && !office ? `<div class="new" data-i="-1">New: “${esc(input.value.trim())}” – not on the list yet</div>` : "");
   if (!menu.children.length) { closePmMenu(); pmFor = input; return; }
-  pmOn = q && pmItems.length ? 0 : -1;
+  pmOn = !q || !pmItems.length ? -1 : office && exact ? pmItems.findIndex(o => pmKey(o.value) === q) : 0;
   menu.hidden = false; placePmMenu(); markPm();
 }
 function placePmMenu() {
@@ -629,13 +646,13 @@ document.addEventListener("keydown", e => {
     pmOn = (pmOn + (e.key === "ArrowDown" ? 1 : -1) + pmItems.length) % pmItems.length;
     if (pmOn < 0) pmOn = 0;
     markPm(); e.preventDefault();
-  } else if (e.key === "Enter" && pmOn >= 0) { pickPm(pmItems[pmOn]); e.preventDefault(); }
+  } else if (e.key === "Enter" && pmOn >= 0) { pickPm(pmItems[pmOn].value); e.preventDefault(); }
   else if (e.key === "Escape") { closePmMenu(); e.preventDefault(); }
 });
 $("#pmMenu").addEventListener("mousedown", e => {
   e.preventDefault();                                            // keep the focus in the field
   const d = e.target.closest("div[data-i]"); if (!d) return;
-  if (+d.dataset.i >= 0) pickPm(pmItems[+d.dataset.i]); else closePmMenu();
+  if (+d.dataset.i >= 0) pickPm(pmItems[+d.dataset.i].value); else closePmMenu();
 });
 addEventListener("scroll", placePmMenu, true); addEventListener("resize", placePmMenu);
 async function loadPms() {
@@ -643,12 +660,23 @@ async function loadPms() {
   try { pmNames = (await db.loadPms()).sort((a, b) => a.localeCompare(b)); renderPmList(); }
   catch (e) { console.warn("PM list not available:", e.message); }   // e.g. setup-pm.sql not run yet
 }
-// the dropdown is only offered while the row's status is admin
+let offices = [];
+async function loadOffices() {
+  if (!db.loadOffices) return;
+  try { offices = await db.loadOffices(); }
+  catch (e) { console.warn("Office list not available:", e.message); }   // e.g. setup-offices.sql not run yet
+}
+// the dropdown is only offered for admin (PM list) and resi (JLL offices)
 function updatePmField(tr, r) {
-  const el = tr.querySelector(".mail_to"), on = PM_STATUSES.includes(r.status);
-  if (on === (el.dataset.pm === "1")) return;
-  if (on) { el.dataset.pm = "1"; el.placeholder = "PM – pick or type"; if (document.activeElement === el) openPmMenu(el); }
-  else { delete el.dataset.pm; el.placeholder = ""; if (pmFor === el) closePmMenu(); }
+  const el = tr.querySelector(".mail_to");
+  const list = PM_STATUSES.includes(r.status) ? "pm" : OFFICE_STATUSES.includes(r.status) && offices.length ? "office" : "";
+  if (list === (el.dataset.list || "")) return;
+  if (pmFor === el) closePmMenu();
+  if (list) {
+    el.dataset.pm = "1"; el.dataset.list = list;
+    el.placeholder = list === "pm" ? "PM – pick or type" : "Office – pick or type";
+    if (document.activeElement === el) openPmMenu(el);
+  } else { delete el.dataset.pm; delete el.dataset.list; el.placeholder = ""; }
 }
 // A name that isn't on the PM list yet is only added after asking. The name stays in this row's
 // Mail To either way; "No" just keeps it off the shared list (and doesn't ask again for it).
@@ -690,10 +718,13 @@ async function rememberPm(value) {
 
 // ---------- London place search (📍 under Info) ----------
 let placeFor = null, placeSel = [0, 0], placeItems = [], placeOn = -1, placeSeq = 0, placeTimer = null, placeQuery = "";
+let placeSite = "";                   // set when the box only asks which place to search on JLL / Rightmove
 const placeText = p => p.kind === "street" || !p.address ? p.name : `${p.name}, ${p.address}`;
-function openPlaceBox(info, btn) {
+function openPlaceBox(info, btn, site = "") {
   if (pmFor) closePmMenu();
-  placeFor = info;
+  placeFor = info; placeSite = site;
+  $("#placeQ").placeholder = site ? `Which place should be searched on ${SITES[site].label}?` : "Street, building or shopping centre in London…";
+  $("#placeDo").textContent = site ? `search on ${SITES[site].label}` : "insert into Info";
   placeSel = [info.selectionStart ?? info.value.length, info.selectionEnd ?? info.value.length];
   if (document.activeElement !== info) placeSel = [info.value.length, info.value.length];   // never focused: add at the end
   const box = $("#placeBox"), q = $("#placeQ");
@@ -729,7 +760,7 @@ async function searchPlaces() {
   const exact = found.some(p => pmKey(p.name) === pmKey(q));
   showPlaces(found.map((p, i) => `<div role="option" data-i="${i}"><b>${esc(p.name)}</b><small>${esc([p.kind === "street" ? "street" : p.kind === "area" ? "area" : p.address, p.area].filter(Boolean).join(" · "))}</small></div>`).join("") +
     (!found.length ? `<p>Nothing found.</p>` : "") +
-    (!exact ? `<div class="new" data-i="-1">+ Add “${esc(q)}” as a new place and insert it</div>` : ""));
+    (!exact ? `<div class="new" data-i="-1">${placeSite ? `Search for “${esc(q)}”` : `+ Add “${esc(q)}” as a new place and insert it`}</div>` : ""));
   placeOn = found.length ? 0 : -1; markPlace();
 }
 function markPlace() {
@@ -749,9 +780,14 @@ function insertPlace(text) {
   info.dispatchEvent(new Event("input", { bubbles: true }));     // saves it like typing would
 }
 async function pickPlace(i) {
-  if (i >= 0 && i < placeItems.length) { insertPlace(placeText(placeItems[i])); return; }
+  const known = i >= 0 && i < placeItems.length;
   const name = placeQuery.trim().replace(/\s+/g, " ");
-  if (!name) return;
+  if (!known && !name) return;
+  const place = known ? placeItems[i] : { name, kind: "building", address: "", area: "" };
+  const id = placeFor?.closest("tr")?.dataset.id;
+  if (id) rowPlaces.set(id, place);
+  if (placeSite) { const site = placeSite; closePlaceBox(); openListing(site, place); return; }
+  if (known) { insertPlace(placeText(place)); return; }
   insertPlace(name);
   if (!db.addPlace) return;
   try {
@@ -779,7 +815,74 @@ $("#placeList").addEventListener("mousedown", e => {
 });
 document.addEventListener("mousedown", e => { if (placeFor && !e.target.closest("#placeBox")) closePlaceBox(); }, true);
 // pressing 📍 keeps the cursor in Info, so the place goes where you were typing
-document.addEventListener("mousedown", e => { if (e.target.closest?.("button.place")) e.preventDefault(); });
+document.addEventListener("mousedown", e => { if (e.target.closest?.("button.place, button.listing")) e.preventDefault(); });
+
+// ---------- listings on JLL / Rightmove ----------
+// Opens the website's own search in a small window; the app itself reads nothing from these sites.
+// Only the place is sent (to the map services and the website), never anything about the caller.
+const rowPlaces = new Map();          // call id -> place picked last in that row
+const SITES = {
+  jll: { label: "JLL", host: "residential.jll.co.uk", extra: "",
+    url: (p, at) => "https://residential.jll.co.uk/search?" + new URLSearchParams({ tenureType: "rent", placeName: `${p.name}, London, UK`,
+      latEnc: at.lat, lngEnc: at.lon, radius: 2, sortBy: "distance", sortDirection: "asc", frequency: "monthly" }) },
+  rightmove: { label: "Rightmove", host: "rightmove.co.uk", extra: "JLL ",
+    url: (p, at) => `https://www.rightmove.co.uk/property-to-rent/${encodeURIComponent(at.outcode)}.html?` + new URLSearchParams({ keywords: p.name }) },
+};
+// middle of each borough [lat, lon]: the same street name often exists several times in London
+const BOROUGHS = {"Barking and Dagenham":[51.536,0.104],"Barnet":[51.614,-0.189],"Bexley":[51.458,0.134],"Brent":[51.545,-0.248],"Bromley":[51.4,0.023],"Camden":[51.537,-0.139],"City of London":[51.514,-0.09],"Croydon":[51.341,-0.109],"Ealing":[51.511,-0.321],"Enfield":[51.646,-0.088],"Greenwich":[51.478,0.034],"Hackney":[51.546,-0.066],"Hammersmith and Fulham":[51.487,-0.21],"Haringey":[51.588,-0.116],"Harrow":[51.591,-0.339],"Havering":[51.565,0.208],"Hillingdon":[51.544,-0.442],"Hounslow":[51.476,-0.346],"Islington":[51.544,-0.106],"Kensington and Chelsea":[51.499,-0.191],"Kingston upon Thames":[51.4,-0.299],"Lambeth":[51.465,-0.113],"Lewisham":[51.458,-0.027],"Merton":[51.415,-0.213],"Newham":[51.526,0.026],"Redbridge":[51.58,0.053],"Richmond upon Thames":[51.457,-0.302],"Southwark":[51.478,-0.077],"Sutton":[51.362,-0.17],"Tower Hamlets":[51.516,-0.04],"Waltham Forest":[51.586,-0.012],"Wandsworth":[51.458,-0.196],"Westminster":[51.515,-0.149]};
+async function getJson(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(8000), referrerPolicy: "no-referrer", credentials: "omit" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+const located = new Map();            // place -> position, so a second click is instant
+// position and postcode district of a place; null if it can't be found for certain (better none than the wrong one)
+async function locatePlace(p) {
+  const key = [p.name, p.address, p.area].join("|");
+  if (located.has(key)) return located.get(key);
+  let at = null;
+  const pc = (p.address || "").match(/\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}$/i);
+  if (pc) {
+    try { const { result: x } = await getJson("https://api.postcodes.io/postcodes/" + encodeURIComponent(pc[0]));
+      if (x?.latitude) at = { lat: x.latitude, lon: x.longitude, outcode: x.outcode }; } catch {}   // unknown postcode: try by name
+  }
+  if (!at) {
+    const plain = t => (t || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const c = BOROUGHS[p.area], q = new URLSearchParams({ q: p.name, limit: 15, lang: "en", bbox: "-0.5104,51.2868,0.3340,51.6919" });
+    if (c) { q.set("lat", c[0]); q.set("lon", c[1]); q.set("zoom", 11); q.set("location_bias_scale", 0.1); }
+    const { features } = await getJson("https://photon.komoot.io/api/?" + q);
+    const same = features.filter(f => plain(f.properties.name) === plain(p.name) || (p.kind === "street" && plain(f.properties.street) === plain(p.name)));
+    for (const f of same.slice(0, 6)) {
+      const [lon, lat] = f.geometry.coordinates;
+      const x = (await getJson(`https://api.postcodes.io/postcodes?lon=${lon}&lat=${lat}&limit=1&radius=1000`)).result?.[0];
+      if (x && (!p.area || x.admin_district === p.area)) { at = { lat, lon, outcode: x.outcode }; break; }
+    }
+  }
+  located.set(key, at);
+  return at;
+}
+const siteWindows = {}, siteTurn = {}; // one window per website, reused; number of the latest click
+async function openListing(site, p) {
+  const S = SITES[site];
+  // opened right on the click (browsers block it later), the address follows once the place is located
+  let w = siteWindows[site];
+  if (!w || w.closed) {
+    const width = Math.min(900, screen.availWidth), height = Math.min(900, screen.availHeight);
+    w = siteWindows[site] = window.open("", "", `popup,width=${width},height=${height},left=${Math.max(0, screen.availWidth - width)},top=0`);
+    try { if (w) { w.opener = null; w.document.title = S.label; w.document.body.textContent = `Searching ${S.label} for ${p.name}…`; } } catch {}
+  }
+  const turn = siteTurn[site] = (siteTurn[site] || 0) + 1;
+  let at = null;
+  try { at = await locatePlace(p); } catch (e) { console.warn("Could not locate the place:", e.message); }
+  if (turn !== siteTurn[site]) return;                            // another place was clicked meanwhile
+  const url = at ? S.url(p, at) : "https://www.google.com/search?" + new URLSearchParams({ q: `site:${S.host} ${S.extra}"${p.name}" ${p.area || "London"}` });
+  if (!w) {
+    toast(`The browser blocked the ${S.label} window.`, { action: "Open", ms: 15000, onAction: () => window.open(url, "_blank", "noopener") });
+    return;
+  }
+  w.location.replace(url); w.focus();
+  if (!at) toast(`Could not pin down “${p.name}” – opened a Google search of ${S.label} instead.`, { ms: 6000 });
+}
 
 // ---------- AI mail body ----------
 function updateMailButtons(tr, r) {
@@ -1058,7 +1161,7 @@ async function startApp(dataLayer, email) {
     await migrateOldRows().catch(() => {});
     drafts = []; saveDrafts();   // old local-only empty rows are no longer used
     viewDate = today();
-    await reloadAll();
+    await Promise.all([reloadAll(), loadOffices()]);
     loadPms();
     render({ ensureEmptyRow: true });
     show("app");

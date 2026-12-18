@@ -22,6 +22,12 @@ Live: https://celinariegel.github.io/caller-log/
 - **📍 Find place** (resi calls, under Info): search London streets, buildings and shopping centres –
   typos are fine. The pick is inserted where the cursor is in Info. A missing place can be added for the
   whole team. Street and building data © OpenStreetMap contributors (ODbL), set up with `setup-places.sql`.
+- **JLL / Rightmove** (resi calls, under Info): opens the website's own rental search around the picked place in a
+  small window; JLL's results name the responsible office. Only the place is sent (to photon.komoot.io and
+  postcodes.io to locate it, and to the website), nothing about the caller. If a place can't be located for
+  certain, a Google search of that website opens instead.
+- **Mail To** offers the JLL offices for resi calls (`setup-offices.sql`); add e-mail addresses in Supabase →
+  Table Editor → `offices`.
 
 ## Managing the team (Supabase dashboard)
 
