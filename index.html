@@ -96,8 +96,6 @@
   #pmMenu div.new { color: var(--muted); font-style: italic; border-top: 1px solid var(--line); }
   #pmMenu div.new.on { color: #fff; }
   .info-actions { padding: 0 6px 3px; display: flex; flex-wrap: wrap; gap: 4px; }
-  .to-actions { padding: 0 6px 3px; }
-  .to-actions button { padding: 2px 8px; font-size: 12px; white-space: nowrap; }
   .info-actions[hidden] { display: none; }
   .info-actions button { padding: 2px 8px; font-size: 12px; }
   #placeBox { position: fixed; z-index: 4; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0003; width: 380px; max-width: calc(100vw - 8px); padding: 6px; }
@@ -360,7 +358,7 @@ function supabaseDb(client) {
     async loadPms() { const { data, error } = await client.from("pms").select("name").order("name"); if (error) throw error; return data.map(p => p.name); },
     async addPm(name) { const { error } = await client.from("pms").insert({ name }); if (error && error.code !== "23505") throw error; },
     // JLL offices offered in "Mail To" for resi calls (setup-offices.sql)
-    async loadOffices() { const { data, error } = await client.from("offices").select("name,address,email,listing_name,lat,lon").order("name"); if (error) throw error; return data; },
+    async loadOffices() { const { data, error } = await client.from("offices").select("name,address,listing_name").order("name"); if (error) throw error; return data; },
     async removePm(name) { const { error } = await client.from("pms").delete().eq("name", name); if (error) throw error; },
     // London streets / buildings (setup-places.sql), typo tolerant
     async searchPlaces(q) { const { data, error } = await client.rpc("search_places", { q, n: 12 }); if (error) throw error; return data; },
@@ -506,7 +504,7 @@ function rowEl(r) {
       <button class="listing" type="button" title="Optional: show JLL's rental listings around this place – each one names its office">Open JLL ↗</button></div></td>
     <td class="mb"><textarea class="mail_body" rows="2"></textarea>
       <div class="mb-actions"><button class="gen" type="button">✨ Generate</button><button class="copy" type="button">Copy</button></div></td>
-    <td><input class="mail_to" type="text" name="pmpick" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other"><div class="to-actions" hidden><button class="office" type="button" title="Fill in the JLL office nearest to the place in Info">🏢 Find office</button></div></td>
+    <td><input class="mail_to" type="text" name="pmpick" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other"></td>
     <td class="st"><select class="status">${statusOptions(r.status)}</select></td>
     <td><textarea class="notes" rows="1"></textarea></td>
     <td><button class="del" title="Delete row">✕</button></td>`;
@@ -556,13 +554,12 @@ function rowEl(r) {
   tr.querySelector(".del").onclick = () => deleteRow(r);
   tr.querySelector(".gen").onclick = () => generateMailBody(tr, r);
   tr.querySelector(".place").onclick = e => openPlaceBox(tr.querySelector(".info"), e.currentTarget);
-  // the place picked in this row, if it is still in Info; otherwise ask which place is meant
-  const withPlace = (btn, ask, run) => {
+  tr.querySelector(".listing").onclick = e => {
     const p = rowPlaces.get(r.id);
-    if (p && r.info.includes(p.name)) run(p); else openPlaceBox(tr.querySelector(".info"), btn, { ask, run });
+    // known place that is still in Info: open right away; otherwise ask which place is meant
+    if (p && r.info.includes(p.name)) openListing(p);
+    else openPlaceBox(tr.querySelector(".info"), e.currentTarget, { ask: "search on JLL", run: openListing });
   };
-  tr.querySelector(".listing").onclick = e => withPlace(e.currentTarget, "search on JLL", openListing);
-  tr.querySelector(".office").onclick = e => withPlace(e.currentTarget, "find its office", p => suggestOffice(r.id, p));
   tr.querySelector(".copy").onclick = async () => {
     try { await navigator.clipboard.writeText(r.mail_body); toast("Mail body copied."); }
     catch { tr.querySelector(".mail_body").select(); toast("Press ⌘C to copy."); }
@@ -594,23 +591,22 @@ const pmKey = n => n.trim().replace(/\s+/g, " ").toLowerCase();
 // Own dropdown instead of the browser's: it stays open while typing and never shows the browser's contacts.
 let pmFor = null, pmItems = [], pmOn = -1;     // input the menu belongs to, shown names, highlighted one
 function renderPmList() { if (pmFor) openPmMenu(pmFor); }
-function openPmMenu(input, near = null) {     // near: offices by distance, from 🏢 Find office
+function openPmMenu(input) {
   if (!input.isConnected || input.dataset.pm !== "1") { closePmMenu(); return; }
   pmFor = input;
   const q = pmKey(input.value), office = input.dataset.list === "office";
   // what is shown, the small line under it, and what ends up in Mail To
-  const all = office ? offices.map(o => ({ name: o.name, sub: o.email || o.address, value: officeValue(o), find: o.listing_name || "" }))
+  const all = office ? offices.map(o => ({ name: o.name, sub: o.address, value: o.name, find: o.listing_name || "" }))
                      : pmNames.map(n => ({ name: n, sub: "", value: n }));
   const exact = all.some(o => pmKey(o.value) === q);
   const starts = all.filter(o => pmKey(o.name).startsWith(q));
   const inside = all.filter(o => !pmKey(o.name).startsWith(q) && pmKey([o.name, o.sub, o.find].join(" ")).includes(q));
   pmItems = office && exact ? all : starts.concat(inside);      // an office is already chosen: offer all, to change it
-  if (near) pmItems = near.map(({ o, km }) => ({ name: o.name, sub: `${km.toFixed(1)} km away`, value: officeValue(o) }));
   const menu = $("#pmMenu");
   menu.innerHTML = pmItems.map((o, i) => `<div role="option" data-i="${i}">${esc(o.name)}${o.sub ? `<small>${esc(o.sub)}</small>` : ""}</div>`).join("") +
     (q && !exact && !office ? `<div class="new" data-i="-1">New: “${esc(input.value.trim())}” – not on the list yet</div>` : "");
   if (!menu.children.length) { closePmMenu(); pmFor = input; return; }
-  pmOn = near ? 0 : !q || !pmItems.length ? -1 : office && exact ? pmItems.findIndex(o => pmKey(o.value) === q) : 0;
+  pmOn = !q || !pmItems.length ? -1 : office && exact ? pmItems.findIndex(o => pmKey(o.value) === q) : 0;
   menu.hidden = false; placePmMenu(); markPm();
 }
 function placePmMenu() {
@@ -673,7 +669,6 @@ async function loadOffices() {
 function updatePmField(tr, r) {
   const el = tr.querySelector(".mail_to");
   const list = PM_STATUSES.includes(r.status) ? "pm" : OFFICE_STATUSES.includes(r.status) && offices.length ? "office" : "";
-  tr.querySelector(".to-actions").hidden = list !== "office";
   if (list === (el.dataset.list || "")) return;
   if (pmFor === el) closePmMenu();
   if (list) {
@@ -819,11 +814,11 @@ $("#placeList").addEventListener("mousedown", e => {
 });
 document.addEventListener("mousedown", e => { if (placeFor && !e.target.closest("#placeBox")) closePlaceBox(); }, true);
 // pressing 📍 keeps the cursor in Info, so the place goes where you were typing
-document.addEventListener("mousedown", e => { if (e.target.closest?.("button.place, button.listing, button.office")) e.preventDefault(); });
+document.addEventListener("mousedown", e => { if (e.target.closest?.("button.place, button.listing")) e.preventDefault(); });
 
 // ---------- JLL listings and offices ----------
-// The app itself reads nothing from JLL's website (they don't allow automated access): it can open their own search
-// in a small window. Only the place is sent (to the map services and the website), never anything about the caller.
+// The app itself reads nothing from JLL's website: their terms of use forbid automated queries and scraping without
+// written permission. It only opens their own search in a small window, when asked to. Only the place is sent (to the map services and the website), never anything about the caller.
 const rowPlaces = new Map();          // call id -> place picked last in that row
 const jllUrl = (p, at) => "https://residential.jll.co.uk/search?" + new URLSearchParams({ tenureType: "rent", placeName: `${p.name}, London, UK`,
   latEnc: at.lat, lngEnc: at.lon, radius: 2, sortBy: "distance", sortDirection: "asc", frequency: "monthly" });
@@ -881,31 +876,6 @@ async function openListing(p) {
   w.location.replace(url); w.focus();
   if (!at) toast(`Could not pin down “${p.name}” – opened a Google search of JLL instead.`, { ms: 6000 });
 }
-const officeValue = o => o.email || o.name;
-const kmBetween = (a, b) => Math.hypot((a.lat - b.lat) * 111.2, (a.lon - b.lon) * 69.2);   // flat map is fine within London
-// Nearest office to the place. Checked against 58 JLL listings: right for 52; most misses were near-ties,
-// so those are offered as a list instead of being filled in.
-const OFFICE_TIE_KM = 0.75;
-async function suggestOffice(id, p) {
-  let at = null;
-  try { at = await locatePlace(p); } catch (e) { console.warn("Could not locate the place:", e.message); }
-  const el = document.querySelector(`tr[data-id="${CSS.escape(id)}"] .mail_to`);
-  if (!el || el.dataset.list !== "office") return;                // row gone or no longer resi
-  const check = { action: "Check on JLL", ms: 12000, onAction: () => openListing(p) };
-  if (!at) { toast(`Could not pin down “${p.name}” – please look it up on JLL.`, check); return; }
-  const near = offices.filter(o => o.lat != null && o.lon != null).map(o => ({ o, km: kmBetween(at, o) })).sort((a, b) => a.km - b.km);
-  if (!near.length) { toast("The offices have no position in the database yet (setup-offices.sql).", { error: true }); return; }
-  const tie = near[1] && near[1].km - near[0].km < OFFICE_TIE_KM;
-  const own = el.value.trim() && !offices.some(o => pmKey(officeValue(o)) === pmKey(el.value));   // typed by hand: don't overwrite
-  if (tie || own) {
-    el.focus(); openPmMenu(el, near);
-    toast(tie ? `${near[0].o.name} and ${near[1].o.name} are about equally close – please choose.` : "Mail To is already filled in – pick an office to replace it.", check);
-    return;
-  }
-  el.value = officeValue(near[0].o);
-  el.dispatchEvent(new Event("input", { bubbles: true })); closePmMenu();
-  toast(`${near[0].o.name} is the nearest office to ${p.name} (${near[0].km.toFixed(1)} km) – not checked against the listing.`, check);
-}
 // "JLL - Canary Wharf" copied from a listing and pasted into Mail To becomes that office
 document.addEventListener("paste", e => {
   const el = e.target; if (!el.matches?.(".mail_to[data-list='office']")) return;
@@ -914,7 +884,7 @@ document.addEventListener("paste", e => {
   const hits = offices.filter(o => [o.name, o.listing_name].some(n => n && pmKey(n) === pmKey(label)));
   if (!hits.length) return;                                       // anything else is pasted as usual
   e.preventDefault();
-  el.value = hits.length === 1 ? officeValue(hits[0]) : label;    // several behind one name: the list shows them
+  el.value = hits.length === 1 ? hits[0].name : label;    // several behind one name: the list shows them
   el.dispatchEvent(new Event("input", { bubbles: true }));
   if (hits.length === 1) closePmMenu();
 });
