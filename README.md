@@ -19,7 +19,7 @@ Live: https://celinariegel.github.io/caller-log/
   at the top to look at other days.
 - **Calls per day** chart: today and the 5 days before (Sundays skipped), all team members.
 - **Calls by time of day** chart: calls per hour (UK time, when the row was added), one line per day for the same 6 days.
-  Each weekday has its own colour; point at a day in the legend to bring out its line. Imported calls and calls entered
+  Each weekday has its own colour; today is in full colour, the others when you point at their line or legend. Imported calls and calls entered
   for or moved to another day have no real time and are not counted.
 - **Export CSV** downloads everything (columns `Date, Caller, Info, Text, Status, Notes`), e.g. for Excel or backups.
 - **Import CSV** adds calls from an old CSV once (it warns if calls were imported before).
