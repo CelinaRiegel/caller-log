@@ -30,15 +30,26 @@
   button.small { padding: 4px 8px; }
   main { padding: 16px; }
   .banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; background: var(--warn); border: 1px solid var(--warn-line); }
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; min-width: 1480px; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+  /* The table always fills the window. Date, number, Mail To and status only take what they need; Info, Mail Body and
+     Notes share the rest. Below --min the columns would get too narrow, so the table scrolls sideways instead. */
+  .table-wrap { overflow-x: auto; container-type: inline-size; }
+  table { --min: 1060px; --w: max(100cqi, var(--min));
+    --date: 128px; --number: clamp(148px, 9.5cqi, 160px); --mailto: clamp(176px, 11cqi, 240px); --status: 128px; --del: 36px;
+    --rest: calc(var(--w) - var(--date) - var(--number) - var(--mailto) - var(--status) - var(--del));
+    table-layout: fixed; width: 100%; min-width: var(--min); border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
   th, td { border-bottom: 1px solid var(--line); padding: 4px; vertical-align: top; text-align: left; }
   th { background: #eef1f5; font-weight: 600; padding: 8px 6px; }
   td input, td select, td textarea { width: 100%; font: inherit; padding: 5px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; }
   td input:focus, td select:focus, td textarea:focus { outline: none; border-color: var(--accent); background: #fff; }
   td textarea { resize: vertical; min-height: 32px; }
-  .col-date { width: 128px; }
-  .col-info { width: 270px; }   /* wide enough for an e-mail address */ .col-mailto { width: 150px; } .col-notes { min-width: 220px; }
+  .col-date { width: var(--date); } .col-number { width: var(--number); } .col-mailto { width: var(--mailto); }
+  .col-status { width: var(--status); } .col-del { width: var(--del); }
+  .col-info { width: calc(var(--rest) * .31); } .col-mailbody { width: calc(var(--rest) * .42); }   /* Notes gets what is left */
+  @container (max-width: 1300px) {      /* small laptops and windows: slightly smaller text */
+    table { --date: 118px; --number: 132px; --mailto: 162px; --status: 120px; --del: 34px; }
+    td { font-size: 13px; padding: 4px 2px; }
+    td.mb textarea { font-size: 12.5px; }
+  }
   td .time { font-size: 11px; color: var(--muted); padding: 0 6px; }
   th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
   th.sortable:hover { color: var(--accent); }
@@ -49,13 +60,11 @@
   /* same number more than once on the same day – wins over green */
   .dupe { background: #ffd9a8 !important; border-color: #f47b0f !important; color: #7a3a00; font-weight: 600; }
   tr.unsaved td:first-child input { border-color: #d62828; }
-  .col-mailbody { width: 420px; }
   td.mb textarea { min-height: 60px; font-size: 13px; }
-  .mb-actions { display: flex; gap: 4px; padding: 2px 6px 4px; }
+  .mb-actions { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 6px 4px; }
   .mb-actions button { padding: 3px 8px; font-size: 12px; }
   .mb-actions button.gen { border-color: #8b5cf6; color: #5b21b6; }
   .mb-actions button.gen:disabled { border-color: var(--line); color: var(--muted); }
-  .col-number { width: 140px; } .col-status { width: 128px; } .col-del { width: 36px; }
   .del { border: none; background: none; color: var(--muted); font-size: 16px; padding: 4px 8px; }
   .del:hover { color: #c0392b; }
   /* the whole status cell gets the colour, plus a matching bar at the start of the row */
@@ -994,6 +1003,23 @@ function autosize(t) {
   root.style.minHeight = lock;
   if (scrollX !== x || scrollY !== y) scrollTo(x, y);
 }
+// the window got wider or narrower: the text wraps differently, so all fields need a new height
+let wrapWidth = 0, fitTimer = null;
+function autosizeAll() {
+  const root = document.documentElement, x = scrollX, y = scrollY, lock = root.style.minHeight;
+  const all = [...document.querySelectorAll(".table-wrap textarea")];
+  root.style.minHeight = root.scrollHeight + "px";
+  all.forEach(t => t.style.height = "auto");
+  const heights = all.map(t => t.scrollHeight + 2);               // read them together, that's much faster
+  all.forEach((t, i) => t.style.height = heights[i] + "px");
+  root.style.minHeight = lock;
+  if (scrollX !== x || scrollY !== y) scrollTo(x, y);
+}
+new ResizeObserver(([e]) => {
+  const w = Math.round(e.contentRect.width);
+  if (!w || w === wrapWidth) return;                              // only the height changed
+  wrapWidth = w; clearTimeout(fitTimer); fitTimer = setTimeout(autosizeAll, 80);
+}).observe(document.querySelector(".table-wrap"));
 
 // green = called before, orange = more than once on the same day
 function refreshMarks() {
