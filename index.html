@@ -90,17 +90,29 @@
   .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; cursor: default; }
   .chart .val { font-size: 12px; font-weight: 600; margin-bottom: 4px; color: var(--text); }
   .chart .bar { width: 60%; max-width: 56px; background: #8fb0ee; border-radius: 4px 4px 0 0; min-height: 0; transition: height .2s; }
-  /* one fixed colour per weekday, the same in both charts (checked to stay apart when stacked, also for colour-blind users) */
-  [data-wd="1"] { --day: #257de0; } [data-wd="2"] { --day: #f47230; } [data-wd="3"] { --day: #00b894; } [data-wd="4"] { --day: #f2a600; }
-  [data-wd="5"] { --day: #ee7fac; } [data-wd="6"] { --day: #008a17; } [data-wd="0"] { --day: #6a4ce2; }
-  #chart .bar { background: var(--day); }
-  #hourChart .bar { background: none; overflow: hidden; display: flex; flex-direction: column-reverse; gap: 2px; }
-  #hourChart .bar i { background: var(--day); min-height: 0; }
-  .key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--day); margin-right: 4px; }
-  .chart-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); padding-top: 8px; }
-  #hourTip .key { margin-right: 6px; }
+  .chart .col.today .bar { background: var(--accent); }
   .chart .col:hover .bar { filter: brightness(.9); }
   .chart-days { display: flex; gap: 2px; }
+  /* calls by time of day: one line per day, each weekday always has the same colour */
+  [data-wd="1"] { --day: #257de0; } [data-wd="2"] { --day: #f47230; } [data-wd="3"] { --day: #00b894; } [data-wd="4"] { --day: #f2a600; }
+  [data-wd="5"] { --day: #ee7fac; } [data-wd="6"] { --day: #008a17; } [data-wd="0"] { --day: #6a4ce2; }
+  #hourTip { transform: none; z-index: 2; }
+  #hourChart { position: relative; gap: 0; margin-left: 24px; }
+  #hourChart + .chart-days { gap: 0; margin-left: 24px; }
+  #hourChart .grid { position: absolute; left: 0; right: 0; border-top: 1px solid #edf0f3; }
+  #hourChart .grid span { position: absolute; right: 100%; margin-right: 6px; transform: translateY(-50%); font-size: 11px; line-height: 1; color: var(--muted); }
+  #hourChart .grid.zero { border-color: transparent; }
+  #hourChart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #hourChart polyline { fill: none; stroke: var(--day); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; transition: opacity .15s; }
+  #hourChart polyline.today { stroke-width: 3.5; }
+  #hourChart .dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--day); border: 2px solid var(--card); box-sizing: content-box; margin: -7px 0 0 -7px; pointer-events: none; transition: opacity .15s; }
+  #hourChart .col { position: relative; z-index: 1; }
+  #hourChart .col:hover::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--muted); opacity: .5; }
+  .card-lines.pick [data-wd]:not(.on) { opacity: .15; }
+  .key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: var(--day); margin-right: 5px; vertical-align: middle; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 2px 4px; font-size: 12px; color: var(--muted); padding-top: 6px; }
+  .chart-legend button { border: 0; background: none; padding: 2px 6px; font-size: 12px; color: inherit; transition: opacity .15s; }
+  .chart-legend button.today { color: var(--text); font-weight: 600; }
   .chart-days span { flex: 1; text-align: center; font-size: 12px; color: var(--muted); padding-top: 4px; }
   .chart-days span.today { color: var(--text); font-weight: 600; }
   .chart-tip { position: absolute; background: #1d232b; color: #fff; font-size: 12px; padding: 5px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; transform: translate(-50%, -100%); }
@@ -219,9 +231,9 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
     <div id="chart" class="chart" role="img"></div>
     <div id="chartTip" class="chart-tip" hidden></div>
   </section>
-  <section class="chart-card">
+  <section class="chart-card card-lines">
     <h2>Calls by time of day</h2>
-    <p class="chart-sub">Same 6 days together, UK time<span id="hourSkipped"></span></p>
+    <p class="chart-sub">Calls per hour, one line per day (same 6 days), UK time<span id="hourSkipped"></span></p>
     <div id="hourChart" class="chart" role="img"></div>
     <div id="hourLegend" class="chart-legend"></div>
     <div id="hourTip" class="chart-tip" hidden></div>
@@ -1228,7 +1240,7 @@ function drawChart() {
   const vals = days.map(d => counts.get(d) || 0);
   const max = Math.max(1, ...vals);
   el.innerHTML = days.map((d, i) =>
-    `<div class="col${d === today() ? " today" : ""}" data-i="${i}" data-wd="${weekday(d)}">
+    `<div class="col${d === today() ? " today" : ""}" data-i="${i}">
        <span class="val">${vals[i]}</span>
        <div class="bar" style="height:${(vals[i] / max) * 85}%"></div>
      </div>`).join("");
@@ -1267,17 +1279,31 @@ function drawHours() {
   }
   let from = 8, to = 17;                                         // the working day; wider if there were calls outside it
   all.forEach((n, h) => { if (n) { from = Math.min(from, h); to = Math.max(to, h); } });
-  const hours = Array.from({ length: to - from + 1 }, (_, i) => from + i), max = Math.max(1, ...all);
+  const hours = Array.from({ length: to - from + 1 }, (_, i) => from + i), n = hours.length;
   const label = h => `${String(h).padStart(2, "0")}:00`;
-  el.innerHTML = hours.map(h => `<div class="col" data-h="${h}">
-       <span class="val">${all[h]}</span>
-       <div class="bar" style="height:${(all[h] / max) * 85}%">${days.map(d => [d, perDay.get(d)[h]]).filter(x => x[1]).map(([d, n]) => `<i data-wd="${weekday(d)}" style="flex:${n} 1 0"></i>`).join("")}</div>
-     </div>`).join("");
+  const shown = [...perDay.values()].flatMap(v => hours.map(h => v[h])), most = Math.max(...shown);
+  const step = [1, 2, 5, 10, 20, 50, 100].find(x => most / x <= 4) || Math.ceil(most / 4), max = Math.max(2, Math.ceil(most / step) * step);
+  const X = h => (h - from + .5) / n * 100, Y = c => 100 - c / max * 92;
+  // today's line stops at the current hour: the hours to come are not "0 calls"
+  const nowHour = +UK_STAMP.format(new Date()).replace(",", "").slice(11, 13);
+  const known = d => d === today() ? hours.filter(h => h <= nowHour || perDay.get(d)[h]) : hours;
+  const dot = (d, h) => `<span class="dot" data-wd="${weekday(d)}" style="left:${X(h)}%;top:${Y(perDay.get(d)[h])}%"></span>`;
+  const grid = []; for (let c = 0; c <= max; c += step) grid.push(`<div class="grid${c ? "" : " zero"}" style="top:${Y(c)}%"><span>${c}</span></div>`);
+  const lastKnown = known(today()).at(-1);
+  el.innerHTML = grid.join("") + `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">` +
+    days.map(d => `<polyline data-wd="${weekday(d)}"${d === today() ? ' class="today"' : ""} points="${known(d).map(h => `${X(h)},${Y(perDay.get(d)[h])}`).join(" ")}"/>`).join("") + `</svg>` +
+    (lastKnown === undefined ? "" : dot(today(), lastKnown)) + `<div class="dots"></div>` + hours.map(h => `<div class="col" data-h="${h}"></div>`).join("");
   let axis = el.nextElementSibling;
   if (!axis.classList.contains("chart-days")) { axis = document.createElement("div"); axis.className = "chart-days"; el.after(axis); }
   axis.innerHTML = hours.map(h => `<span>${hours.length > 11 ? h : label(h)}</span>`).join("");
-  el.setAttribute("aria-label", "Calls by time of day: " + hours.map(h => `${label(h)} ${all[h]}`).join(", "));
-  $("#hourLegend").innerHTML = days.map(d => `<span><span class="key" data-wd="${weekday(d)}"></span>${dayLabel(d)}</span>`).join("");
+  el.setAttribute("aria-label", "Calls by time of day. " + days.map(d => `${dayLabel(d)}: ` + known(d).filter(h => perDay.get(d)[h]).map(h => `${label(h)} ${perDay.get(d)[h]}`).join(", ")).join("; "));
+  const legend = $("#hourLegend"), lines = el.parentElement;
+  legend.innerHTML = days.map(d => `<button type="button" data-wd="${weekday(d)}"${d === today() ? ' class="today"' : ""}><span class="key"></span>${dayLabel(d)}</button>`).join("");
+  lines.classList.remove("pick");
+  legend.querySelectorAll("button").forEach(b => {                // pointing at a day brings out its line
+    const pick = on => { lines.classList.toggle("pick", on); lines.querySelectorAll("[data-wd]").forEach(x => x.classList.toggle("on", on && x.dataset.wd === b.dataset.wd)); };
+    b.onmouseenter = b.onfocus = () => pick(true); b.onmouseleave = b.onblur = () => pick(false);
+  });
   $("#hourSkipped").textContent = skipped ? ` · ${skipped} without a time not counted` : "";
   $("#hourSkipped").title = "Imported calls and calls that were entered for, or moved to, another day";
   const tip = $("#hourTip"), card = el.parentElement;
@@ -1285,15 +1311,16 @@ function drawHours() {
   el.querySelectorAll(".col").forEach(col => {
     const h = +col.dataset.h;
     col.onmouseenter = () => {
-      tip.innerHTML = `<b>${label(h)}–${label((h + 1) % 24)}: ${all[h]} call${all[h] === 1 ? "" : "s"}</b>` +     // same order as the bar, top to bottom
-        [...days].reverse().filter(d => perDay.get(d)[h]).map(d => `<br><span class="key" data-wd="${weekday(d)}"></span>${dayLabel(d)}: ${perDay.get(d)[h]}`).join("");
-      const b = col.querySelector(".bar").getBoundingClientRect(), c = card.getBoundingClientRect();
-      tip.style.left = "0"; tip.hidden = false;
-      const half = tip.offsetWidth / 2 + 4;                      // stay inside the card at both ends
-      tip.style.left = Math.max(half, Math.min(c.width - half, b.left + b.width / 2 - c.left)) + "px";
-      tip.style.top = (b.top - c.top - 22) + "px";
+      const there = days.filter(d => known(d).includes(h));
+      el.querySelector(".dots").innerHTML = there.map(d => dot(d, h)).join("");
+      tip.innerHTML = `<b>${label(h)}–${label((h + 1) % 24)}</b>` + there.reverse().sort((a, b) => perDay.get(b)[h] - perDay.get(a)[h])
+        .map(d => `<br><span class="key" data-wd="${weekday(d)}"></span>${dayLabel(d)}: ${perDay.get(d)[h]}`).join("");
+      tip.hidden = false;
+      const c = card.getBoundingClientRect(), b = col.getBoundingClientRect(), x = b.left + b.width / 2 - c.left, w = tip.offsetWidth;
+      tip.style.left = (x + 12 + w > c.width - 4 ? x - 12 - w : x + 12) + "px";      // beside the hour, never over it
+      tip.style.top = (b.top - c.top) + "px";
     };
-    col.onmouseleave = () => tip.hidden = true;
+    col.onmouseleave = () => { tip.hidden = true; el.querySelector(".dots").innerHTML = ""; };
   });
 }
 
