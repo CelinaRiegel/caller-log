@@ -19,7 +19,7 @@ Live: https://celinariegel.github.io/caller-log/
 - **Export CSV** downloads everything (columns `Date, Caller, Info, Text, Status, Notes`), e.g. for Excel or backups.
 - **Import CSV** adds calls from an old CSV once (it warns if calls were imported before).
 - Deleting a row can be undone for a few seconds.
-- **📍 Find place** (resi calls, under Info): search London streets, buildings and shopping centres –
+- **📍 Find place** (resi and admin calls, under Info): search London streets, buildings and shopping centres –
   typos are fine. The pick is inserted where the cursor is in Info. A missing place can be added for the
   whole team. Street and building data © OpenStreetMap contributors (ODbL), set up with `setup-places.sql`.
 

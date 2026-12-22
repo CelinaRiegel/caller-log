@@ -231,7 +231,7 @@ const FIELDS = ["date", "caller", "info", "mail_body", "mail_to", "status", "not
 // statuses the AI can write a mail body for (templates live in supabase/functions/mail-body)
 const AI_STATUSES = ["resi", "admin", "kato"];   // statuses with a mail template in the mail-body function
 const PM_STATUSES = ["admin"];                    // statuses where Mail To offers the PM list
-const PLACE_STATUSES = ["resi"];                  // statuses with the 📍 London place search under Info
+const PLACE_STATUSES = ["resi", "admin"];         // statuses with the 📍 London place search under Info
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DRAFTS_KEY = "callerlog.drafts.v2";
 
