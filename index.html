@@ -226,6 +226,23 @@ const STATUS_NOTES = {
   resi: "UK Residential Inquiry - JLL Concierge",
   admin: "JLL Non-revenue / Admin Inquiry",
 };
+// Fields that are put into an empty Info when the status is chosen, one per line
+const INFO_FIELDS = {
+  resi: ["Address", "Let or sale", "Number of bedrooms", "Name", "Email", "Viewing date", "Timeframe", "Additional notes"],
+  admin: ["Address", "Name", "Requirements"],
+  kato: ["Address", "Size", "Let or sale", "Type", "Timeframe", "Budget", "Company", "Name", "Email", "Position", "Additional notes (usage, business years)"],
+};
+const infoTemplate = status => (INFO_FIELDS[status] || []).map(f => f + ": ").join("\n");
+const INFO_LABELS = new Set(Object.values(INFO_FIELDS).flat().map(f => f.toLowerCase() + ":"));
+const isEmptyField = line => INFO_LABELS.has(line.trim().toLowerCase());
+// Info without the fields nobody filled in; "" if there is nothing but empty fields
+function filledInfo(info) {
+  const lines = (info || "").split("\n");
+  return lines.some(isEmptyField) ? lines.filter(l => !isEmptyField(l)).join("\n").trim() : info || "";
+}
+// for the AI: "Let or sale: let" must not read as if a sale was mentioned, and kato's "Type" is the usage
+const infoForAi = r => filledInfo(r.info).replace(/^Let or sale:/gim, "Deal:")
+  .replace(/^Type:/gim, r.status === "kato" ? "Usage:" : "Type:");
 const isStatusNote = t => Object.values(STATUS_NOTES).includes(t);
 const FIELDS = ["date", "caller", "info", "mail_body", "mail_to", "status", "notes"];
 // statuses the AI can write a mail body for (templates live in supabase/functions/mail-body)
@@ -319,9 +336,10 @@ function matches(r) {
 }
 // Earlier calls of this number, as text for Notes (shown, not saved).
 function historyText(r) {
-  const m = matches(r).filter(o => o.info || o.notes)
+  const oneLine = i => { const f = filledInfo(i); return f.split("\n").some(l => INFO_LABELS.has(l.slice(0, l.indexOf(":") + 1).trim().toLowerCase())) ? f.split("\n").filter(l => l.trim()).join(", ") : f; };
+  const m = matches(r).filter(o => filledInfo(o.info) || o.notes)
     .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.created_at || "").localeCompare(a.created_at || ""));   // newest first
-  return m.map(o => (o.date ? ukDate(o.date) + ": " : "") + [o.info, o.notes].filter(Boolean).join(" – ")).join("\n");
+  return m.map(o => (o.date ? ukDate(o.date) + ": " : "") + [oneLine(o.info), o.notes].filter(Boolean).join(" – ")).join("\n");
 }
 
 // ---------- data layer ----------
@@ -514,6 +532,12 @@ function rowEl(r) {
     if (f === "date" && !r.date) { r.date = viewDate; e.target.value = r.date; }
     if (f === "status") {
       tr.dataset.status = r.status;
+      // empty Info, or fields nobody has filled in yet: show the fields of the new status
+      if (!filledInfo(r.info).trim() && r.info !== infoTemplate(r.status)) {
+        r.info = infoTemplate(r.status);
+        changed.push("info");
+        syncRow(tr, r, e.target);
+      }
       if ((r.notes === "" && !tr._history) || isStatusNote(r.notes)) {
         r.notes = STATUS_NOTES[r.status] || "";
         changed.push("notes");
@@ -696,6 +720,8 @@ function openPlaceBox(info, btn) {
   placeFor = info;
   placeSel = [info.selectionStart ?? info.value.length, info.selectionEnd ?? info.value.length];
   if (document.activeElement !== info) placeSel = [info.value.length, info.value.length];   // never focused: add at the end
+  const address = info.value.match(/^[ \t]*Address:[ \t]*$/im);          // still empty: that's where the place belongs
+  if (address && placeSel[0] === placeSel[1]) placeSel = [address.index + address[0].length, address.index + address[0].length];
   const box = $("#placeBox"), q = $("#placeQ");
   box.hidden = false;
   const b = btn.getBoundingClientRect();
@@ -788,8 +814,9 @@ function updateMailButtons(tr, r) {
   gen.hidden = !supported;
   tr.querySelector(".info-actions").hidden = !PLACE_STATUSES.includes(r.status);
   if (!gen.dataset.busy) {
-    gen.disabled = !r.info.trim();
-    gen.title = r.info.trim() ? "Write the e-mail from Info with AI" : "Write the call notes in Info first";
+    const filled = filledInfo(r.info).trim();
+    gen.disabled = !filled;
+    gen.title = filled ? "Write the e-mail from Info with AI" : "Write the call notes in Info first";
     gen.textContent = r.mail_body ? "✨ Regenerate" : "✨ Generate";
   }
   copy.hidden = !r.mail_body;
@@ -800,7 +827,7 @@ async function generateMailBody(tr, r) {
   gen.dataset.busy = "1"; gen.disabled = true; gen.textContent = "Writing…";
   const before = r.mail_body;
   try {
-    const text = await db.generateMailBody({ status: r.status, info: r.info, caller: r.caller,
+    const text = await db.generateMailBody({ status: r.status, info: infoForAi(r), caller: r.caller,
       mail_to: PM_STATUSES.includes(r.status) ? r.mail_to : "" });
     r.mail_body = text;
     if (r.draft) { delete r.draft; publishDraft(r); } else queueSave(r, ["mail_body"]);
@@ -1007,7 +1034,7 @@ function chartDays() {
 function drawChart() {
   const el = $("#chart"); if (!el) return;
   const counts = new Map();
-  for (const r of [...calls.values(), ...drafts]) if ((r.caller || r.info) && r.date) counts.set(r.date, (counts.get(r.date) || 0) + 1);
+  for (const r of [...calls.values(), ...drafts]) if ((r.caller || filledInfo(r.info).trim()) && r.date) counts.set(r.date, (counts.get(r.date) || 0) + 1);
   const days = chartDays();
   const vals = days.map(d => counts.get(d) || 0);
   const max = Math.max(1, ...vals);

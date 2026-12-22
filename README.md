@@ -13,6 +13,8 @@ Live: https://celinariegel.github.io/caller-log/
   (`+44 …`, `44…`, `0…` and numbers without country code are matched).
 - **Orange** number = the same number has called more than once on the same day.
 - **Status** colours the whole cell. `resi` and `admin` fill an empty Notes field with their standard text.
+- Choosing `resi`, `admin` or `kato` puts the fields to ask for (Address, Name, …) into an empty **Info**. Text that is
+  already there is never changed; fields left empty are ignored for the mail. The lists are `INFO_FIELDS` in `index.html`.
 - **Date** defaults to today (UK time). Change it to move a call to another day; use ‹ › or the date field
   at the top to look at other days.
 - **Calls per day** chart: today and the 5 days before (Sundays skipped), all team members.
