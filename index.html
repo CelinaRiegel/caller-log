@@ -94,11 +94,12 @@
   .chart .col:hover .bar { filter: brightness(.9); }
   .chart-days { display: flex; gap: 2px; }
   /* calls by time of day: one line per day, each weekday always has the same colour.
-     Today is in full colour, the other days are paler until you point at them (line or legend) */
+     Today is in full colour, the other days are paler until you point at them (line or legend);
+     then today is pale as well */
   .card-lines [data-wd] { --show: color-mix(in oklab, var(--day) 42%, #dde1e6); }
-  .card-lines [data-wd].today, .card-lines [data-wd].on { --show: var(--day); }
-  [data-wd="1"] { --day: #257de0; } [data-wd="2"] { --day: #f47230; } [data-wd="3"] { --day: #00b894; } [data-wd="4"] { --day: #f2a600; }
-  [data-wd="5"] { --day: #ee7fac; } [data-wd="6"] { --day: #c81e3a; } [data-wd="0"] { --day: #6a4ce2; }
+  .card-lines:not(.pick) [data-wd].today, .card-lines [data-wd].on { --show: var(--day); }
+  [data-wd="1"] { --day: #0e6dd9; } [data-wd="2"] { --day: #f47230; } [data-wd="3"] { --day: #00b834; } [data-wd="4"] { --day: #ffe100; }
+  [data-wd="5"] { --day: #f100cd; } [data-wd="6"] { --day: #bb0315; } [data-wd="0"] { --day: #6a4ce2; }
   #hourChart { position: relative; gap: 0; margin-left: 24px; }
   #hourChart + .chart-days { gap: 0; margin-left: 24px; }
   #hourChart .grid { position: absolute; left: 0; right: 0; border-top: 1px solid #edf0f3; }
@@ -106,13 +107,13 @@
   #hourChart .grid.zero { border-color: transparent; }
   #hourChart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   #hourChart polyline { fill: none; stroke: var(--show); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; transition: stroke .15s; }
-  #hourChart polyline.today, #hourChart polyline.on { stroke-width: 3.5; }
-  #hourChart .dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--day); border: 2px solid var(--card); box-sizing: content-box; margin: -7px 0 0 -7px; pointer-events: none; }
+  .card-lines:not(.pick) #hourChart polyline.today, #hourChart polyline.on { stroke-width: 3.5; }
+  #hourChart .dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--show); border: 2px solid var(--card); box-sizing: content-box; margin: -7px 0 0 -7px; pointer-events: none; }
   .key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: var(--show); margin-right: 5px; vertical-align: middle; }
   .chart-legend { display: flex; flex-wrap: wrap; gap: 2px 4px; font-size: 12px; color: var(--muted); padding-top: 6px; }
   .chart-legend button { border: 0; background: none; padding: 2px 6px; font-size: 12px; color: inherit; }
   .chart-legend button.on { color: var(--text); }
-  .chart-legend button.today { color: var(--text); font-weight: 600; }
+  .chart-legend button.today { font-weight: 600; } .card-lines:not(.pick) button.today { color: var(--text); }
   .chart-days span { flex: 1; text-align: center; font-size: 12px; color: var(--muted); padding-top: 4px; }
   .chart-days span.today { color: var(--text); font-weight: 600; }
   .chart-tip { position: absolute; background: #1d232b; color: #fff; font-size: 12px; padding: 5px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; transform: translate(-50%, -100%); }
@@ -1300,8 +1301,10 @@ function drawHours() {
   legend.innerHTML = days.map(d => `<button type="button" data-wd="${weekday(d)}"${d === today() ? ' class="today"' : ""}><span class="key"></span>${dayLabel(d)}</button>`).join("");
   // pointing at a line (the nearest one counts) or at a day in the legend brings out that day
   let picked = null;
+  el.parentElement.classList.remove("pick");
   const pick = d => {
     if (d === picked) return; picked = d;
+    el.parentElement.classList.toggle("pick", d !== null);
     el.parentElement.querySelectorAll("[data-wd]").forEach(x => x.classList.toggle("on", d !== null && +x.dataset.wd === weekday(d)));
     for (const x of days) if (x !== d) svg.append(svg.querySelector(`[data-wd="${weekday(x)}"]`));
     if (d) svg.append(svg.querySelector(`[data-wd="${weekday(d)}"]`));        // on top of the others
