@@ -811,7 +811,7 @@ document.addEventListener("mousedown", e => { if (placeFor && !e.target.closest(
 document.addEventListener("mousedown", e => { if (e.target.closest?.("button.place, button.listing, button.office")) e.preventDefault(); });
 
 // ---------- JLL listings and offices ----------
-// "Office from JLL" reads the first listing through the small Chrome extension in jll-extension/ (a web page may not
+// "Office from JLL" reads the first listing through the small Chrome/Brave extension in jll-extension/ (a web page may not
 // read another website). JLL's terms allow automated reading only with their written permission – we have it.
 // Only the place is sent (to the map services and to JLL), never anything about the caller.
 const rowPlaces = new Map();          // call id -> place picked last in that row
@@ -889,7 +889,7 @@ function askExtension(at, p) {
 const officeBusy = new Set();         // call ids with a lookup running
 async function officeFromJll(id, p) {
   const look = { action: "Open JLL", ms: 10000, onAction: () => openListing(p) };
-  if (!document.documentElement.dataset.jllLookup) { toast("This needs the Caller Log extension in Chrome (see README).", look); return; }
+  if (!document.documentElement.dataset.jllLookup) { toast("This needs the Caller Log extension in Chrome or Brave (see README).", look); return; }
   if (officeBusy.has(id)) return;
   const row = () => document.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
   const busy = on => { const b = row()?.querySelector(".office"); if (b) { b.disabled = on; b.textContent = on ? "Looking…" : "🏢 Office from JLL"; } };

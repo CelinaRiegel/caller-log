@@ -23,15 +23,15 @@ Live: https://celinariegel.github.io/caller-log/
   typos are fine. The pick is inserted where the cursor is in Info. A missing place can be added for the
   whole team. Street and building data © OpenStreetMap contributors (ODbL), set up with `setup-places.sql`.
 - **🏢 Office from JLL** (resi calls, under Mail To): fills in the office of the first JLL rental listing near the place
-  in Info. Needs Chrome with the small extension (below). Mail To also offers the offices as a list, and
+  in Info. Needs Chrome or Brave with the small extension (below). Mail To also offers the offices as a list, and
   "JLL - Canary Wharf" copied from a listing can be pasted there.
 - **Open JLL** (optional): JLL's own rental search around the place, in a small window.
 - To locate a place, only its name or postcode is sent to photon.komoot.io and postcodes.io, nothing about the caller.
 
-## Chrome extension for “Office from JLL” (once per computer)
+## Extension for “Office from JLL” (Chrome or Brave, once per browser)
 
 1. Get the folder `jll-extension` (GitHub: Code → Download ZIP, unzip) and keep it somewhere permanent.
-2. In Chrome open `chrome://extensions`, switch on **Developer mode** (top right).
+2. Open `chrome://extensions` in Chrome or `brave://extensions` in Brave, switch on **Developer mode** (top right).
 3. **Load unpacked** → choose the folder `jll-extension`, then reload the Caller Log.
 
 It may only read `residential.jll.co.uk` and only acts on a click in the Caller Log. JLL allows automated reading of its
