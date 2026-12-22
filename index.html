@@ -90,11 +90,15 @@
   .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; cursor: default; }
   .chart .val { font-size: 12px; font-weight: 600; margin-bottom: 4px; color: var(--text); }
   .chart .bar { width: 60%; max-width: 56px; background: #8fb0ee; border-radius: 4px 4px 0 0; min-height: 0; transition: height .2s; }
-  .chart .col.today .bar, .chart .bar .now { background: var(--accent); }
-  .chart .bar { overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
-  .chart .bar .now { border-top: 2px solid var(--card); }          /* today's part of an hour */
-  .chart .bar .now.all { border-top: 0; }
-  .key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: #8fb0ee; margin: 0 3px 0 6px; } .key.now { background: var(--accent); }
+  /* one fixed colour per weekday, the same in both charts (checked to stay apart when stacked, also for colour-blind users) */
+  [data-wd="1"] { --day: #257de0; } [data-wd="2"] { --day: #f47230; } [data-wd="3"] { --day: #00b894; } [data-wd="4"] { --day: #f2a600; }
+  [data-wd="5"] { --day: #ee7fac; } [data-wd="6"] { --day: #008a17; } [data-wd="0"] { --day: #6a4ce2; }
+  #chart .bar { background: var(--day); }
+  #hourChart .bar { background: none; overflow: hidden; display: flex; flex-direction: column-reverse; gap: 2px; }
+  #hourChart .bar i { background: var(--day); min-height: 0; }
+  .key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--day); margin-right: 4px; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); padding-top: 8px; }
+  #hourTip .key { margin-right: 6px; }
   .chart .col:hover .bar { filter: brightness(.9); }
   .chart-days { display: flex; gap: 2px; }
   .chart-days span { flex: 1; text-align: center; font-size: 12px; color: var(--muted); padding-top: 4px; }
@@ -217,8 +221,9 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
   </section>
   <section class="chart-card">
     <h2>Calls by time of day</h2>
-    <p class="chart-sub">Same 6 days together, UK time ·<span class="key now"></span>today<span class="key"></span>the 5 days before<span id="hourSkipped"></span></p>
+    <p class="chart-sub">Same 6 days together, UK time<span id="hourSkipped"></span></p>
     <div id="hourChart" class="chart" role="img"></div>
+    <div id="hourLegend" class="chart-legend"></div>
     <div id="hourTip" class="chart-tip" hidden></div>
   </section>
   </div>
@@ -1223,7 +1228,7 @@ function drawChart() {
   const vals = days.map(d => counts.get(d) || 0);
   const max = Math.max(1, ...vals);
   el.innerHTML = days.map((d, i) =>
-    `<div class="col${d === today() ? " today" : ""}" data-i="${i}">
+    `<div class="col${d === today() ? " today" : ""}" data-i="${i}" data-wd="${weekday(d)}">
        <span class="val">${vals[i]}</span>
        <div class="bar" style="height:${(vals[i] / max) * 85}%"></div>
      </div>`).join("");
@@ -1250,14 +1255,15 @@ function drawChart() {
 // The time is when the row was added. Calls entered for, or moved to, another day have no real time there (they are
 // shown as 09:00), and imported ones have none at all: both are left out and only mentioned.
 function drawHours() {
-  const el = $("#hourChart"), days = new Set(chartDays()), all = Array(24).fill(0), now = Array(24).fill(0);
+  const el = $("#hourChart"), days = chartDays(), all = Array(24).fill(0);
+  const perDay = new Map(days.map(d => [d, Array(24).fill(0)]));   // day → calls per hour
   let skipped = 0;
   for (const r of [...calls.values(), ...drafts]) {
-    if (!isCall(r) || !days.has(r.date)) continue;
+    if (!isCall(r) || !perDay.has(r.date)) continue;
     const t = new Date(r.created_at || NaN), k = r.imported || isNaN(t) ? "" : UK_STAMP.format(t);
     if (k.slice(0, 10) !== r.date) { skipped++; continue; }
     const h = +k.replace(",", "").slice(11, 13);
-    all[h]++; if (r.date === today()) now[h]++;
+    all[h]++; perDay.get(r.date)[h]++;
   }
   let from = 8, to = 17;                                         // the working day; wider if there were calls outside it
   all.forEach((n, h) => { if (n) { from = Math.min(from, h); to = Math.max(to, h); } });
@@ -1265,12 +1271,13 @@ function drawHours() {
   const label = h => `${String(h).padStart(2, "0")}:00`;
   el.innerHTML = hours.map(h => `<div class="col" data-h="${h}">
        <span class="val">${all[h]}</span>
-       <div class="bar" style="height:${(all[h] / max) * 85}%">${now[h] ? `<div class="now${now[h] === all[h] ? " all" : ""}" style="height:${(now[h] / all[h]) * 100}%"></div>` : ""}</div>
+       <div class="bar" style="height:${(all[h] / max) * 85}%">${days.map(d => [d, perDay.get(d)[h]]).filter(x => x[1]).map(([d, n]) => `<i data-wd="${weekday(d)}" style="flex:${n} 1 0"></i>`).join("")}</div>
      </div>`).join("");
   let axis = el.nextElementSibling;
   if (!axis.classList.contains("chart-days")) { axis = document.createElement("div"); axis.className = "chart-days"; el.after(axis); }
   axis.innerHTML = hours.map(h => `<span>${hours.length > 11 ? h : label(h)}</span>`).join("");
   el.setAttribute("aria-label", "Calls by time of day: " + hours.map(h => `${label(h)} ${all[h]}`).join(", "));
+  $("#hourLegend").innerHTML = days.map(d => `<span><span class="key" data-wd="${weekday(d)}"></span>${dayLabel(d)}</span>`).join("");
   $("#hourSkipped").textContent = skipped ? ` · ${skipped} without a time not counted` : "";
   $("#hourSkipped").title = "Imported calls and calls that were entered for, or moved to, another day";
   const tip = $("#hourTip"), card = el.parentElement;
@@ -1278,11 +1285,13 @@ function drawHours() {
   el.querySelectorAll(".col").forEach(col => {
     const h = +col.dataset.h;
     col.onmouseenter = () => {
-      tip.textContent = `${label(h)}–${label((h + 1) % 24)}: ${all[h]} call${all[h] === 1 ? "" : "s"}, ${now[h]} today`;
+      tip.innerHTML = `<b>${label(h)}–${label((h + 1) % 24)}: ${all[h]} call${all[h] === 1 ? "" : "s"}</b>` +     // same order as the bar, top to bottom
+        [...days].reverse().filter(d => perDay.get(d)[h]).map(d => `<br><span class="key" data-wd="${weekday(d)}"></span>${dayLabel(d)}: ${perDay.get(d)[h]}`).join("");
       const b = col.querySelector(".bar").getBoundingClientRect(), c = card.getBoundingClientRect();
-      tip.style.left = (b.left + b.width / 2 - c.left) + "px";
+      tip.style.left = "0"; tip.hidden = false;
+      const half = tip.offsetWidth / 2 + 4;                      // stay inside the card at both ends
+      tip.style.left = Math.max(half, Math.min(c.width - half, b.left + b.width / 2 - c.left)) + "px";
       tip.style.top = (b.top - c.top - 22) + "px";
-      tip.hidden = false;
     };
     col.onmouseleave = () => tip.hidden = true;
   });
