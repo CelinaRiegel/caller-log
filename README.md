@@ -18,6 +18,8 @@ Live: https://celinariegel.github.io/caller-log/
 - **Date** defaults to today (UK time). Change it to move a call to another day; use ‹ › or the date field
   at the top to look at other days.
 - **Calls per day** chart: today and the 5 days before (Sundays skipped), all team members.
+- **Calls by time of day** chart: the same 6 days together, by the hour the row was added (UK time). Imported calls and
+  calls entered for or moved to another day have no real time and are not counted.
 - **Export CSV** downloads everything (columns `Date, Caller, Info, Text, Status, Notes`), e.g. for Excel or backups.
 - **Import CSV** adds calls from an old CSV once (it warns if calls were imported before).
 - Deleting a row can be undone for a few seconds.

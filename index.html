@@ -82,14 +82,19 @@
   select.status option { background: #fff; color: #1d232b; }   /* keep the open dropdown readable */
   .empty { color: var(--muted); padding: 18px; text-align: center; }
   .hint { color: var(--muted); margin-top: 10px; font-size: 13px; }
-  .chart-card { margin-top: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px 10px; position: relative; max-width: 720px; }
+  .charts { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 20px; }
+  .chart-card { flex: 1 1 420px; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px 10px; position: relative; max-width: 720px; }
   .chart-card h2 { font-size: 15px; margin: 0; }
   .chart-sub { margin: 2px 0 10px; color: var(--muted); font-size: 12px; }
   .chart { display: flex; align-items: flex-end; gap: 2px; height: 180px; border-bottom: 1px solid var(--line); }
   .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; cursor: default; }
   .chart .val { font-size: 12px; font-weight: 600; margin-bottom: 4px; color: var(--text); }
   .chart .bar { width: 60%; max-width: 56px; background: #8fb0ee; border-radius: 4px 4px 0 0; min-height: 0; transition: height .2s; }
-  .chart .col.today .bar { background: var(--accent); }
+  .chart .col.today .bar, .chart .bar .now { background: var(--accent); }
+  .chart .bar { overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .chart .bar .now { border-top: 2px solid var(--card); }          /* today's part of an hour */
+  .chart .bar .now.all { border-top: 0; }
+  .key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: #8fb0ee; margin: 0 3px 0 6px; } .key.now { background: var(--accent); }
   .chart .col:hover .bar { filter: brightness(.9); }
   .chart-days { display: flex; gap: 2px; }
   .chart-days span { flex: 1; text-align: center; font-size: 12px; color: var(--muted); padding-top: 4px; }
@@ -203,12 +208,20 @@ const SUPABASE_KEY = "sb_publishable_PeSsbyiFpgFgpJAjo_eyiw_b3OL7qyL";
   </table>
   </div>
 
+  <div class="charts">
   <section class="chart-card">
     <h2>Calls per day</h2>
     <p class="chart-sub">Today and the 5 days before (Sundays skipped) · all team members</p>
     <div id="chart" class="chart" role="img"></div>
     <div id="chartTip" class="chart-tip" hidden></div>
   </section>
+  <section class="chart-card">
+    <h2>Calls by time of day</h2>
+    <p class="chart-sub">Same 6 days together, UK time ·<span class="key now"></span>today<span class="key"></span>the 5 days before<span id="hourSkipped"></span></p>
+    <div id="hourChart" class="chart" role="img"></div>
+    <div id="hourTip" class="chart-tip" hidden></div>
+  </section>
+  </div>
 
   <p class="hint">
     Everything is saved automatically and shared live with the team.
@@ -1200,10 +1213,12 @@ function chartDays() {
   while (days.length < 6) { d = addDays(d, -1); if (weekday(d) !== 0) days.unshift(d); }
   return days;
 }
+const isCall = r => !!((r.caller || filledInfo(r.info).trim()) && r.date);
 function drawChart() {
+  drawHours();
   const el = $("#chart"); if (!el) return;
   const counts = new Map();
-  for (const r of [...calls.values(), ...drafts]) if ((r.caller || filledInfo(r.info).trim()) && r.date) counts.set(r.date, (counts.get(r.date) || 0) + 1);
+  for (const r of [...calls.values(), ...drafts]) if (isCall(r)) counts.set(r.date, (counts.get(r.date) || 0) + 1);
   const days = chartDays();
   const vals = days.map(d => counts.get(d) || 0);
   const max = Math.max(1, ...vals);
@@ -1222,6 +1237,48 @@ function drawChart() {
     col.onmouseenter = () => {
       const long = new Date(days[i] + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
       tip.textContent = `${long}: ${vals[i]} call${vals[i] === 1 ? "" : "s"}`;
+      const b = col.querySelector(".bar").getBoundingClientRect(), c = card.getBoundingClientRect();
+      tip.style.left = (b.left + b.width / 2 - c.left) + "px";
+      tip.style.top = (b.top - c.top - 22) + "px";
+      tip.hidden = false;
+    };
+    col.onmouseleave = () => tip.hidden = true;
+  });
+}
+
+// ---------- chart: calls by time of day ----------
+// The time is when the row was added. Calls entered for, or moved to, another day have no real time there (they are
+// shown as 09:00), and imported ones have none at all: both are left out and only mentioned.
+function drawHours() {
+  const el = $("#hourChart"), days = new Set(chartDays()), all = Array(24).fill(0), now = Array(24).fill(0);
+  let skipped = 0;
+  for (const r of [...calls.values(), ...drafts]) {
+    if (!isCall(r) || !days.has(r.date)) continue;
+    const t = new Date(r.created_at || NaN), k = r.imported || isNaN(t) ? "" : UK_STAMP.format(t);
+    if (k.slice(0, 10) !== r.date) { skipped++; continue; }
+    const h = +k.replace(",", "").slice(11, 13);
+    all[h]++; if (r.date === today()) now[h]++;
+  }
+  let from = 8, to = 17;                                         // the working day; wider if there were calls outside it
+  all.forEach((n, h) => { if (n) { from = Math.min(from, h); to = Math.max(to, h); } });
+  const hours = Array.from({ length: to - from + 1 }, (_, i) => from + i), max = Math.max(1, ...all);
+  const label = h => `${String(h).padStart(2, "0")}:00`;
+  el.innerHTML = hours.map(h => `<div class="col" data-h="${h}">
+       <span class="val">${all[h]}</span>
+       <div class="bar" style="height:${(all[h] / max) * 85}%">${now[h] ? `<div class="now${now[h] === all[h] ? " all" : ""}" style="height:${(now[h] / all[h]) * 100}%"></div>` : ""}</div>
+     </div>`).join("");
+  let axis = el.nextElementSibling;
+  if (!axis.classList.contains("chart-days")) { axis = document.createElement("div"); axis.className = "chart-days"; el.after(axis); }
+  axis.innerHTML = hours.map(h => `<span>${hours.length > 11 ? h : label(h)}</span>`).join("");
+  el.setAttribute("aria-label", "Calls by time of day: " + hours.map(h => `${label(h)} ${all[h]}`).join(", "));
+  $("#hourSkipped").textContent = skipped ? ` · ${skipped} without a time not counted` : "";
+  $("#hourSkipped").title = "Imported calls and calls that were entered for, or moved to, another day";
+  const tip = $("#hourTip"), card = el.parentElement;
+  tip.hidden = true;
+  el.querySelectorAll(".col").forEach(col => {
+    const h = +col.dataset.h;
+    col.onmouseenter = () => {
+      tip.textContent = `${label(h)}–${label((h + 1) % 24)}: ${all[h]} call${all[h] === 1 ? "" : "s"}, ${now[h]} today`;
       const b = col.querySelector(".bar").getBoundingClientRect(), c = card.getBoundingClientRect();
       tip.style.left = (b.left + b.width / 2 - c.left) + "px";
       tip.style.top = (b.top - c.top - 22) + "px";
