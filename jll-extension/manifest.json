@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Caller Log – JLL office",
+  "version": "1.0.0",
+  "description": "Looks up the office of the first JLL rental listing near a place, when asked to in the Caller Log.",
+  "minimum_chrome_version": "110",
+  "host_permissions": ["https://residential.jll.co.uk/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["https://celinariegel.github.io/caller-log/*", "http://localhost/*"],
+    "js": ["content.js"],
+    "run_at": "document_start"
+  }]
+}
