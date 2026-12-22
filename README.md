@@ -13,13 +13,15 @@ Live: https://celinariegel.github.io/caller-log/
   (`+44 …`, `44…`, `0…` and numbers without country code are matched).
 - **Orange** number = the same number has called more than once on the same day.
 - **Status** colours the whole cell. `resi` and `admin` fill an empty Notes field with their standard text.
+- Choosing `resi`, `admin` or `kato` puts the fields to ask for (Address, Name, …) into an empty **Info**. Text that is
+  already there is never changed; fields left empty are ignored for the mail. The lists are `INFO_FIELDS` in `index.html`.
 - **Date** defaults to today (UK time). Change it to move a call to another day; use ‹ › or the date field
   at the top to look at other days.
 - **Calls per day** chart: today and the 5 days before (Sundays skipped), all team members.
 - **Export CSV** downloads everything (columns `Date, Caller, Info, Text, Status, Notes`), e.g. for Excel or backups.
 - **Import CSV** adds calls from an old CSV once (it warns if calls were imported before).
 - Deleting a row can be undone for a few seconds.
-- **📍 Find place** (resi calls, under Info): search London streets, buildings and shopping centres –
+- **📍 Find place** (resi and admin calls, under Info): search London streets, buildings and shopping centres –
   typos are fine. The pick is inserted where the cursor is in Info. A missing place can be added for the
   whole team. Street and building data © OpenStreetMap contributors (ODbL), set up with `setup-places.sql`.
 - **🏢 Office from JLL** (resi calls, under Mail To): fills in the office of the first JLL rental listing near the place
