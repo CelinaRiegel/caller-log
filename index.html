@@ -1277,7 +1277,7 @@ function drawHours() {
     const h = +k.replace(",", "").slice(11, 13);
     all[h]++; perDay.get(r.date)[h]++;
   }
-  let from = 8, to = 17;                                         // the working day; wider if there were calls outside it
+  let from = 9, to = 17;                                         // working day 09:00–18:00 UK time (17 = 17:00–18:00); wider if there were calls outside it
   all.forEach((n, h) => { if (n) { from = Math.min(from, h); to = Math.max(to, h); } });
   const hours = Array.from({ length: to - from + 1 }, (_, i) => from + i), n = hours.length;
   const label = h => `${String(h).padStart(2, "0")}:00`;
