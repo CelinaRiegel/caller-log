@@ -42,6 +42,12 @@
   td input, td select, td textarea { width: 100%; font: inherit; padding: 5px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; }
   td input:focus, td select:focus, td textarea:focus { outline: none; border-color: var(--accent); background: #fff; }
   td textarea { resize: vertical; min-height: 32px; }
+  /* A text field can't show some words in bold, so a layer with the same text lies exactly on top of Info and only its
+     field names are visible. They are thickened with an outline: real bold is wider and would no longer line up. */
+  .info-wrap { position: relative; }
+  .info-wrap textarea { display: block; margin-bottom: 4px; }
+  .info-wrap .names { position: absolute; inset: 0; overflow: hidden; padding: 5px 6px; border: 1px solid transparent; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; pointer-events: none; }
+  .info-wrap .names b { font-weight: inherit; color: var(--text); -webkit-text-stroke: .6px var(--text); }
   .col-date { width: var(--date); } .col-number { width: var(--number); } .col-mailto { width: var(--mailto); }
   .col-status { width: var(--status); } .col-del { width: var(--del); }
   .col-info { width: calc(var(--rest) * .31); } .col-mailbody { width: calc(var(--rest) * .42); }   /* Notes gets what is left */
@@ -572,7 +578,7 @@ function rowEl(r) {
   tr.innerHTML = `
     <td><input class="date" type="date" title="Change the date, e.g. to move this call to tomorrow"><div class="time"></div></td>
     <td><input class="caller" type="tel" placeholder="+44 …"></td>
-    <td><textarea class="info" rows="1"></textarea><div class="info-actions" hidden><button class="place" type="button" title="Search London streets and buildings and insert one into Info">📍 Find place</button>
+    <td><div class="info-wrap"><textarea class="info" rows="1"></textarea><div class="names" aria-hidden="true"></div></div><div class="info-actions" hidden><button class="place" type="button" title="Search London streets and buildings and insert one into Info">📍 Find place</button>
       <button class="listing" type="button" title="Optional: show JLL's rental listings around this place – each one names its office">Open JLL ↗</button></div></td>
     <td class="mb"><textarea class="mail_body" rows="2"></textarea>
       <div class="mb-actions"><button class="gen" type="button">✨ Generate</button><button class="copy" type="button">Copy</button></div></td>
@@ -586,6 +592,7 @@ function rowEl(r) {
     const f = e.target.className.split(" ")[0];
     if (!FIELDS.includes(f)) return;
     const changed = [f];
+    if (f === "info") boldFields(tr);
     if (f === "notes") {
       // the shown history isn't saved as notes; only what the user really writes
       r.notes = e.target.value === (tr._history || "") ? "" : e.target.value;
@@ -629,6 +636,7 @@ function rowEl(r) {
   tr.querySelector(".status").addEventListener("change", e => {
     if (sortBy === "status") { e.target.blur(); render(); }
   });
+  tr.querySelector(".info").addEventListener("scroll", () => boldFields(tr));    // only if someone made the field smaller
   tr.querySelector(".del").onclick = () => deleteRow(r);
   tr.querySelector(".gen").onclick = () => generateMailBody(tr, r);
   tr.querySelector(".place").onclick = e => openPlaceBox(tr.querySelector(".info"), e.currentTarget);
@@ -646,10 +654,20 @@ function rowEl(r) {
   return tr;
 }
 // put the row's values into its inputs (skipping the one being typed in)
+function boldFields(tr) {
+  const t = tr.querySelector(".info"), layer = tr.querySelector(".names");
+  const html = t.value.split("\n").map(l => {
+    const end = fieldLabel(l) ? l.indexOf(":") + 1 : 0;
+    return (end ? `<b>${esc(l.slice(0, end))}</b>` : "") + esc(l.slice(end));
+  }).join("\n");
+  if (layer._html !== html) { layer.innerHTML = html; layer._html = html; }
+  layer.scrollTop = t.scrollTop;
+}
 function syncRow(tr, r, skip) {
   const set = (sel, v) => { const el = tr.querySelector(sel); if (el !== skip && el.value !== v) el.value = v; };
   set(".date", r.date || "");
   set(".caller", r.caller); set(".info", r.info); set(".mail_body", r.mail_body || ""); set(".mail_to", r.mail_to);
+  boldFields(tr);
   updateMailButtons(tr, r); updatePmField(tr, r);
   const sel = tr.querySelector(".status");
   if (sel !== skip) { if (![...sel.options].some(o => o.value === r.status)) sel.innerHTML = statusOptions(r.status); sel.value = r.status; }
