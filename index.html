@@ -268,19 +268,34 @@ const STATUS_NOTES = {
   resi: "UK Residential Inquiry - JLL Concierge",
   admin: "JLL Non-revenue / Admin Inquiry",
 };
-// Fields that are put into an empty Info when the status is chosen, one per line
+// Fields in Info, one per line: the first ones are in every new row, the others are added below them
+// when the status is chosen
+const BASE_FIELDS = ["Name", "Email", "Address"];
 const INFO_FIELDS = {
-  resi: ["Address", "Let or sale", "Number of bedrooms", "Name", "Email", "Viewing date", "Timeframe", "Additional notes"],
-  admin: ["Address", "Name", "Requirements"],
-  kato: ["Address", "Size", "Let or sale", "Type", "Timeframe", "Budget", "Company", "Name", "Email", "Position", "Additional notes (usage, business years)"],
+  resi: ["Let or sale", "Number of bedrooms", "Viewing date", "Timeframe", "Additional notes"],
+  admin: ["Requirements"],
+  kato: ["Size", "Let or sale", "Type", "Timeframe", "Budget", "Company", "Position", "Additional notes (usage, business years)"],
 };
-const infoTemplate = status => (INFO_FIELDS[status] || []).map(f => f + ": ").join("\n");
-const INFO_LABELS = new Set(Object.values(INFO_FIELDS).flat().map(f => f.toLowerCase() + ":"));
+const BASE_INFO = BASE_FIELDS.map(f => f + ": ").join("\n");
+const INFO_LABELS = new Set([...BASE_FIELDS, ...Object.values(INFO_FIELDS).flat()].map(f => f.toLowerCase() + ":"));
+const fieldLabel = line => { const l = line.slice(0, line.indexOf(":") + 1).trim().toLowerCase(); return INFO_LABELS.has(l) ? l : ""; };
 const isEmptyField = line => INFO_LABELS.has(line.trim().toLowerCase());
 // Info without the fields nobody filled in; "" if there is nothing but empty fields
 function filledInfo(info) {
   const lines = (info || "").split("\n");
   return lines.some(isEmptyField) ? lines.filter(l => !isEmptyField(l)).join("\n").trim() : info || "";
+}
+// Info with the fields of this status: missing ones are added at the end, unfilled ones of another status go.
+// Anything that was written stays as it is.
+function infoWithFields(info, status) {
+  const wanted = INFO_FIELDS[status] ? [...BASE_FIELDS, ...INFO_FIELDS[status]] : [];
+  const keep = new Set([...BASE_FIELDS, ...wanted].map(f => f.toLowerCase() + ":"));
+  const lines = (info || "").split("\n");
+  const own = l => l !== undefined && l.trim() && !fieldLabel(l);              // text under a label belongs to it
+  const out = lines.filter((l, i) => !isEmptyField(l) || keep.has(fieldLabel(l)) || own(lines[i + 1]));
+  const have = new Set(out.map(fieldLabel)), missing = wanted.filter(f => !have.has(f.toLowerCase() + ":"));
+  if (missing.length) while (out.length && !out.at(-1).trim()) out.pop();
+  return [...out, ...missing.map(f => f + ": ")].join("\n");
 }
 // for the AI: "Let or sale: let" must not read as if a sale was mentioned, and kato's "Type" is the usage
 const infoForAi = r => filledInfo(r.info).replace(/^Let or sale:/gim, "Deal:")
@@ -381,7 +396,7 @@ function matches(r) {
 }
 // Earlier calls of this number, as text for Notes (shown, not saved).
 function historyText(r) {
-  const oneLine = i => { const f = filledInfo(i); return f.split("\n").some(l => INFO_LABELS.has(l.slice(0, l.indexOf(":") + 1).trim().toLowerCase())) ? f.split("\n").filter(l => l.trim()).join(", ") : f; };
+  const oneLine = i => { const f = filledInfo(i); return f.split("\n").some(fieldLabel) ? f.split("\n").filter(l => l.trim()).join(", ") : f; };
   const m = matches(r).filter(o => filledInfo(o.info) || o.notes)
     .sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.created_at || "").localeCompare(a.created_at || ""));   // newest first
   return m.map(o => (o.date ? ukDate(o.date) + ": " : "") + [oneLine(o.info), o.notes].filter(Boolean).join(" – ")).join("\n");
@@ -578,9 +593,9 @@ function rowEl(r) {
     if (f === "date" && !r.date) { r.date = viewDate; e.target.value = r.date; }
     if (f === "status") {
       tr.dataset.status = r.status;
-      // empty Info, or fields nobody has filled in yet: show the fields of the new status
-      if (!filledInfo(r.info).trim() && r.info !== infoTemplate(r.status)) {
-        r.info = infoTemplate(r.status);
+      const info = infoWithFields(r.info, r.status);
+      if (info !== r.info) {
+        r.info = info;
         changed.push("info");
         syncRow(tr, r, e.target);
       }
@@ -1130,6 +1145,7 @@ $("#viewDate").onchange = e => { if (e.target.value) { viewDate = e.target.value
 // a new row is saved to the shared database right away, so the whole team sees it (also while empty)
 $("#addRow").onclick = () => {
   const r = newDraft(); delete r.draft;
+  r.info = BASE_INFO;
   publishDraft(r);
   render();
   document.querySelector(`#rows tr[data-id="${r.id}"] .caller`)?.focus();
@@ -1143,7 +1159,7 @@ function csvCell(v) { v = String(v ?? ""); return /[",\r\n]/.test(v) ? '"' + v.r
 $("#exportCsv").onclick = () => {
   const rows = [...calls.values()].sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.created_at || "").localeCompare(b.created_at || ""));
   const lines = [["Date", "Caller", "Info", "Mail Body", "Text", "Status", "Notes"].join(",")]
-    .concat(rows.map(r => [ukDate(r.date), r.caller, r.info, r.mail_body, r.mail_to, r.status, r.notes].map(csvCell).join(",")));
+    .concat(rows.map(r => [ukDate(r.date), r.caller, filledInfo(r.info), r.mail_body, r.mail_to, r.status, r.notes].map(csvCell).join(",")));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" }));
   a.download = `Call Log ${today()}.csv`; a.click();
